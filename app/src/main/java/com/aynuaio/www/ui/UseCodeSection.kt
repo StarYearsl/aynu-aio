@@ -58,7 +58,6 @@ import androidx.compose.ui.unit.sp
 import com.aynuaio.www.BuildConfig
 import com.aynuaio.www.R
 import com.aynuaio.www.utils.MD5Utils
-import com.aynuaio.www.utils.Notifier
 import com.aynuaio.www.api.GithubApi
 import com.aynuaio.www.api.GithubAsset
 import com.aynuaio.www.api.GithubRelease
@@ -70,7 +69,6 @@ import com.aynuaio.www.api.forgetPasswordSafe
 import com.aynuaio.www.api.updatePasswordSafe
 import com.aynuaio.www.api.updatePhoneSafe
 import com.aynuaio.www.api.updateUseCodeStatusSafe
-import com.aynuaio.www.model.DeviceInfo
 import com.aynuaio.www.model.UseCodeData
 import com.aynuaio.www.ui.theme.AppColors
 import com.aynuaio.www.ui.theme.LocalThemeMode

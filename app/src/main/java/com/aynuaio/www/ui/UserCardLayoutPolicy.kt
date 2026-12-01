@@ -21,7 +21,6 @@ internal object UserCardLayoutPolicy {
     )
 
     val featureDefaults = listOf(
-        UserCardType.NOTIFY,
         UserCardType.TREND
     )
 

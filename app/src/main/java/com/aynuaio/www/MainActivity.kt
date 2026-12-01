@@ -28,7 +28,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aynuaio.www.api.NetworkModule
 import com.aynuaio.www.data.InstalledPlugins
-import com.aynuaio.www.data.canLogoutVoluntarily
 import com.aynuaio.www.ui.FloatingPillNavBar
 import com.aynuaio.www.ui.LinYuToast
 import com.aynuaio.www.ui.LocalToastPageTitleCenter
@@ -41,7 +40,6 @@ import com.aynuaio.www.ui.WalletScreen
 import com.aynuaio.www.ui.theme.CircularRevealThemeHost
 import com.aynuaio.www.ui.theme.ThemeMode
 import com.aynuaio.www.utils.AppLogger
-import com.aynuaio.www.utils.Notifier
 import com.aynuaio.www.utils.PrefsHelper
 
 /** 一次「从外部跳进来」的请求：落到哪个 tab（0 账单 / 1 我的） */
@@ -51,9 +49,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** 从外部跳进来时要打开哪个底部 tab（0 账单 / 1 我的） */
         const val EXTRA_TAB = "linyu_tab"
-
-        /** 兼容通知历史 extra 字段名 */
-        const val EXTRA_SHOW_SHOWER = "linyu_show_shower"
     }
 
     private val navRequest = mutableStateOf<NavRequest?>(null)
@@ -64,7 +59,6 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) navRequest.value = intent.toNavRequest()
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         PrefsHelper.init(this)
-        Notifier.ensureChannels(this)
         AppLogger.init(this)
         AppLogger.installCrashHandler(this)
 
@@ -217,10 +211,8 @@ class MainActivity : ComponentActivity() {
                                 PluginManagementScreen(
                                     installed = mainViewModel.orderedPlugins(installedPlugins),
                                     onMove = mainViewModel::moveInstalledPlugin,
-                                    onInstall = { mainViewModel.installPlugin(this@MainActivity, it) },
-                                    onUninstall = { id ->
-                                        mainViewModel.uninstallPlugin(this@MainActivity, id)
-                                    },
+                                    onInstall = { mainViewModel.installPlugin(it) },
+                                    onUninstall = { id -> mainViewModel.uninstallPlugin(id) },
                                     onMessage = { mainViewModel.toastMessage = it },
                                     onDismiss = { showPluginMarket = false }
                                 )
@@ -263,7 +255,7 @@ class MainActivity : ComponentActivity() {
                                 Button(
                                     onClick = {
                                         showKickedDialog = false
-                                        mainViewModel.logout(preserveActiveRecovery = true)
+                                        mainViewModel.logout()
                                         editingCards = false
                                         showPluginMarket = false
                                         isLoggedIn = false
@@ -275,34 +267,25 @@ class MainActivity : ComponentActivity() {
                     }
 
                     if (showLogoutConfirm) {
-                        val canLogout = canLogoutVoluntarily(PrefsHelper.getActiveOrders())
                         ScreenCenteredAlertDialog(
                             onDismissRequest = { showLogoutConfirm = false },
-                            title = { Text(if (canLogout) "确认退出" else "无法退出") },
-                            text = {
-                                Text(if (canLogout) "确定退出登录？" else "设备使用中，无法退出")
-                            },
+                            title = { Text("确认退出") },
+                            text = { Text("确定退出登录？") },
                             confirmButton = {
                                 TextButton(onClick = {
                                     showLogoutConfirm = false
-                                    if (canLogout) {
-                                        mainViewModel.logout()
-                                        editingCards = false
-                                        showPluginMarket = false
-                                        isLoggedIn = false
-                                        userSettingsVisible = false
-                                    }
+                                    mainViewModel.logout()
+                                    editingCards = false
+                                    showPluginMarket = false
+                                    isLoggedIn = false
+                                    userSettingsVisible = false
                                 }) {
-                                    Text(
-                                        if (canLogout) "退出" else "返回",
-                                        color = if (canLogout) MaterialTheme.colorScheme.error
-                                        else MaterialTheme.colorScheme.primary
-                                    )
+                                    Text("退出", color = MaterialTheme.colorScheme.error)
                                 }
                             },
-                            dismissButton = if (canLogout) {
-                                { TextButton(onClick = { showLogoutConfirm = false }) { Text("取消") } }
-                            } else null
+                            dismissButton = {
+                                TextButton(onClick = { showLogoutConfirm = false }) { Text("取消") }
+                            }
                         )
                     }
                 }
@@ -319,9 +302,8 @@ class MainActivity : ComponentActivity() {
     private fun Intent?.toNavRequest(): NavRequest? {
         if (this == null) return null
         val tab = getIntExtra(EXTRA_TAB, -1)
-        val showShower = getBooleanExtra(EXTRA_SHOW_SHOWER, false)
-        if (tab < 0 && !showShower) return null
-        return NavRequest(tab = if (tab >= 0) tab.coerceIn(0, 1) else 0)
+        if (tab < 0) return null
+        return NavRequest(tab = tab.coerceIn(0, 1))
     }
 
     private fun updateStatusBarColor(themeMode: ThemeMode) {

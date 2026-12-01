@@ -33,11 +33,7 @@ object NetworkModule {
     fun authFields(): Map<String, String> = auth.fields()
 
     /**
-     * 官方 v3 API 固定要求的配置请求头。
-     *
-     * 参考 Funnyass_school（能正常结算）的 `ApiClient.headers()`：每个请求都带
-     * `Config-Project`（= projectId）与 `Config-Keys`。我们此前完全没带，
-     * 蓝牙结算（upload）因此报 226「加密校验失败」。
+     * 官方 v3 API 固定要求的配置请求头：每个请求都带 `Config-Project`（= projectId）与 `Config-Keys`。
      */
     private val authInterceptor = Interceptor { chain ->
         val session = auth

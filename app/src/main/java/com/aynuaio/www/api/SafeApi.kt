@@ -5,16 +5,9 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonParser
 import com.aynuaio.www.model.AccountInfo
 import com.aynuaio.www.model.BaseResponse
-import com.aynuaio.www.model.BillDetail
 import com.aynuaio.www.model.BillItem
-import com.aynuaio.www.model.BleDownRateData
-import com.aynuaio.www.model.BleUploadData
-import com.aynuaio.www.model.CloseOrderResult
-import com.aynuaio.www.model.DownRateResult
-import com.aynuaio.www.model.DeviceInfo
 import com.aynuaio.www.model.GenerateUseCodeResult
 import com.aynuaio.www.model.LoginData
-import com.aynuaio.www.model.OrderStatus
 import com.aynuaio.www.model.ProjectInfo
 import com.aynuaio.www.model.UnpaidBill
 import com.aynuaio.www.model.UseCodeData
@@ -103,73 +96,6 @@ suspend fun QzxyService.getWalletSafe(): BaseResponse<WalletData> =
 suspend fun QzxyService.getUserProjectsSafe(auth: Map<String, String>): BaseResponse<List<UserProjectItem>> =
     parseList(getUserProjects(auth).awaitString(), UserProjectItem::class.java)
 
-suspend fun QzxyService.getDeviceInfoSafe(mac: String): BaseResponse<DeviceInfo> {
-    val response = parse(getDeviceInfo(mac).awaitString(), DeviceInfo::class.java)
-    return if (response.success && response.data?.hasDeviceIdentity == false) {
-        response.copy(success = false, data = null, errorMessage = "设备信息不完整，请刷新后重试")
-    } else response
-}
-
-suspend fun QzxyService.downRateSafe(
-    xfModel: Int = 0,
-    snCode: String,
-    auth: Map<String, String>
-): BaseResponse<DownRateResult> = parse(downRate(xfModel, snCode, auth).awaitString(), DownRateResult::class.java)
-
-suspend fun QzxyService.closeOrderSafe(
-    snCode: String,
-    orderNo: String,
-    auth: Map<String, String>
-): BaseResponse<Unit> = parse(closeOrder(snCode, orderNo, auth).awaitString(), Unit::class.java)
-
-suspend fun QzxyService.downRateResultSafe(
-    snCode: String,
-    auth: Map<String, String>
-): BaseResponse<DownRateResult> = parse(downRateResult(snCode, auth).awaitString(), DownRateResult::class.java)
-
-suspend fun QzxyService.closeOrderResultSafe(
-    snCode: String,
-    orderNo: String,
-    auth: Map<String, String>
-): BaseResponse<CloseOrderResult> = parse(closeOrderResult(snCode, orderNo, auth).awaitString(), CloseOrderResult::class.java)
-
-suspend fun QzxyService.consumeOrderResultSafe(
-    snCode: String,
-    orderNo: String,
-    auth: Map<String, String>
-): BaseResponse<CloseOrderResult> = parse(consumeOrderResult(snCode, orderNo, auth).awaitString(), CloseOrderResult::class.java)
-
-/**
- * 同上，但要**原始响应体**。
- *
- * ## 为什么留这条口子
- *
- * 这个接口的响应结构以前一直没抓到过（`API-qzxy.md` 里只有汇总表和 Retrofit 签名，
- * 没有响应样例），当时的解析模型是拿隔壁接口套的、纯猜。
- * 09-18 真机跑通后已经拿到真实结构（见下方 `ConsumeOrderResult`），
- * 但**解析仍然走原始串**，理由有两条：
- *
- * 1. **字段名可能因学校而异**。目前只有一个学校（某职业技术大学）的样本，
- *    而服务端在别的接口上确实有过按学校改字段名的先例（见 `CloseOrderResult` 的注释）。
- *    按名字找金额比死认一个字段名耐操。
- * 2. **出问题时日志里得有官方原话**。用户报「结算金额不对」，让他导出日志，
- *    原始响应直接摆在那儿，不用再让他去抓包。
- *
- * `parse()` 会把 JSON 吃干抹净只吐 `BaseResponse<T>`，原始串在那一层就丢了，
- * 所以要拿原话就必须从这儿绕过去。
- */
-suspend fun QzxyService.consumeOrderResultRaw(
-    snCode: String,
-    orderNo: String,
-    auth: Map<String, String>
-): String = consumeOrderResult(snCode, orderNo, auth).awaitString()
-
-suspend fun QzxyService.queryUsingSafe(
-    xfModel: Int = 0,
-    snCode: String,
-    auth: Map<String, String>
-): BaseResponse<OrderStatus> = parse(queryUsing(xfModel, snCode, auth).awaitString(), OrderStatus::class.java)
-
 suspend fun QzxyService.getBillListSafe(
     month: String,
     billRequestType: Int = 2,
@@ -187,7 +113,7 @@ private val nonConsumptionBillFields = listOf(
     "rechargeBillDTO", "refundBillDTO", "monthCardBillDTO", "laundryBillDTO"
 )
 
-/** 跨项目账单采用 MudLife 的全类型查询，由解析器只保留用水消费记录。 */
+/** 跨项目账单查询，由解析器只保留消费记录。 */
 suspend fun QzxyService.getProjectBillListSafe(
     month: String,
     session: ProjectAuthContext,
@@ -197,11 +123,6 @@ suspend fun QzxyService.getProjectBillListSafe(
     billRequestType = if (source.projectId == session.projectId) 2 else 0,
     auth = source.fields()
 )
-
-suspend fun QzxyService.getBillDetailSafe(
-    orderId: String,
-    consumeDate: String
-): BaseResponse<BillDetail> = parse(getBillDetail(orderId, consumeDate).awaitString(), BillDetail::class.java)
 
 suspend fun QzxyService.updateUseCodeStatusSafe(
     status: Int,
@@ -305,61 +226,3 @@ suspend fun QzxyService.updatePasswordSafe(
     auth: Map<String, String>
 ): BaseResponse<Unit> =
     parse(updatePassword(oldPassword, newPassword, auth).awaitString(), Unit::class.java)
-
-// ── 蓝牙水表通道 ──
-//
-// 走这三个接口的设备**没有 4G**，手机是网关：服务端只下发费率包（downData），
-// 阀由手机通过 BLE 写进设备。详见 docs/蓝牙表适配调研.md
-
-suspend fun QzxyService.bluetoothRateOrderSafe(
-    deviceId: String,
-    macAddress: String,
-    macType: String,
-    bigTypeId: String,
-    smallTypeId: String,
-    protocolType: String,
-    randomNumber: String,
-    xfModel: String,
-    signature: String,
-    auth: Map<String, String>
-): BaseResponse<BleDownRateData> = parse(
-    bluetoothRateOrder(
-        deviceId = deviceId,
-        macAddress = macAddress,
-        macType = macType,
-        bigTypeId = bigTypeId,
-        smallTypeId = smallTypeId,
-        protocolType = protocolType,
-        randomNumber = randomNumber,
-        xfModel = xfModel,
-        signature = signature,
-        auth = auth
-    ).awaitString(),
-    BleDownRateData::class.java
-)
-
-suspend fun QzxyService.bluetoothUploadDataSafe(
-    protocolType: String,
-    randomNumber: String,
-    xfData: String,
-    signature: String,
-    auth: Map<String, String>
-): BaseResponse<BleUploadData> = parse(
-    bluetoothUploadData(
-        protocolType = protocolType,
-        randomNumber = randomNumber,
-        xfData = xfData,
-        signature = signature,
-        auth = auth
-    ).awaitString(),
-    BleUploadData::class.java
-)
-
-suspend fun QzxyService.bluetoothFailOrderSafe(
-    consumeDate: String,
-    signature: String,
-    auth: Map<String, String>
-): BaseResponse<Unit> = parse(
-    bluetoothFailOrder(consumeDate, signature, auth).awaitString(),
-    Unit::class.java
-)

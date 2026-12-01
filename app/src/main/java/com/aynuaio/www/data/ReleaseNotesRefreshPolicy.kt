@@ -22,7 +22,7 @@ data class ReleaseNotesResponse(val status: Int, val bytes: ByteArray)
 
 object UserReleaseNotesLoader {
     const val MAX_BYTES = 131_072
-    const val FALLBACK_URL = "https://api.github.com/repos/StarYearsl/aynu-aio/contents/docs/APP_CHANGELOG.md?ref=main"
+    const val FALLBACK_URL = "https://api.github.com/repos/StarYearsl/aynu-aio/contents/app/src/main/assets/APP_CHANGELOG.md?ref=main"
 
     suspend fun load(fetch: suspend (String) -> ReleaseNotesResponse): String? {
         for (url in listOf(UserReleaseNotes.REMOTE_URL, FALLBACK_URL)) {

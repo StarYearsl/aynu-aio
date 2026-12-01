@@ -41,7 +41,6 @@ import com.aynuaio.www.data.BalanceEstimator
 import com.aynuaio.www.data.InstalledPlugins
 import com.aynuaio.www.model.BillDTO
 import com.aynuaio.www.model.BillItem
-import com.aynuaio.www.model.DeviceInfo
 import com.aynuaio.www.ui.theme.AppColors
 import com.aynuaio.www.utils.MoneyFormat
 import com.aynuaio.www.utils.PrefsHelper
@@ -51,10 +50,8 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterialApi::class)
 @Composable
 fun WalletScreen(viewModel: MainViewModel) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
-        viewModel.initManagers(context)
         viewModel.refreshWallet()
         viewModel.loadBills()
         viewModel.loadSchoolName()
@@ -226,9 +223,7 @@ fun WalletScreen(viewModel: MainViewModel) {
             title = { Text("账单详情", fontWeight = FontWeight.Bold) },
             text = {
                 Column {
-                    val name = dto.description.substringAfter(":")
-                    val dname = if (name.isNotEmpty()) DeviceInfo.formatDeviceName(name) else dto.description
-                    WDetailRow("设备名", dname)
+                    WDetailRow("设备名", dto.displayDesc)
                     WDetailRow("设备类型", dto.deviceTypeLabel)
                     WDetailRow("消费金额", MoneyFormat.billAmount(dto.consumeMoney))
                     WDetailRow("消费时间", dto.consumeDate.take(19))
@@ -278,7 +273,7 @@ private fun AlipayRechargeButton(viewModel: MainViewModel) {
             maxLines = 1,
             softWrap = false
         )
-        Icon(painterResource(R.drawable.ic_widget_chevron), null, Modifier.size(14.dp), tint = AppColors.Accent)
+        Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(14.dp), tint = AppColors.Accent)
     }
 }
 
@@ -308,7 +303,6 @@ private fun BillCard(
                 Text("${dto.deviceEmoji} ${dto.displayDesc}", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = AppColors.TextPrimary)
                 Spacer(Modifier.height(2.dp))
                 val tc = when {
-                    dto.isDrinkingWater -> Color(0xFF10B981)
                     dto.deviceTypeLabel.contains("洗手台") -> Color(0xFFFF9800)
                     else -> AppColors.Accent
                 }

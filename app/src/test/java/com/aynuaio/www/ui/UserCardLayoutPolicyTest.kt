@@ -21,7 +21,6 @@ class UserCardLayoutPolicyTest {
             UserCardType.LOG, UserCardType.ABOUT, UserCardType.UPDATE
         ), result.settings)
         assertEquals(listOf(
-            UserCardType.NOTIFY,
             UserCardType.TREND
         ), result.features)
     }
@@ -39,12 +38,12 @@ class UserCardLayoutPolicyTest {
     @Test
     fun `moving a card out then to profile before restart keeps it out of group`() {
         val defaults = UserCardLayoutPolicy.restorePages("", "", "", null)
-        val movedOut = UserCardLayoutPolicy.moveToSettings(UserCardType.NOTIFY, defaults)
-        assertEquals(UserCardLayoutPolicy.settingsDefaults + UserCardType.NOTIFY, movedOut.settings)
-        val result = UserCardLayoutPolicy.moveToProfile(UserCardType.NOTIFY, movedOut)
-        assertEquals(UserCardLayoutPolicy.profileDefaults + UserCardType.NOTIFY, result.profile)
+        val movedOut = UserCardLayoutPolicy.moveToSettings(UserCardType.TREND, defaults)
+        assertEquals(UserCardLayoutPolicy.settingsDefaults + UserCardType.TREND, movedOut.settings)
+        val result = UserCardLayoutPolicy.moveToProfile(UserCardType.TREND, movedOut)
+        assertEquals(UserCardLayoutPolicy.profileDefaults + UserCardType.TREND, result.profile)
         assertEquals(UserCardLayoutPolicy.settingsDefaults, result.settings)
-        assertEquals(defaults.features - UserCardType.NOTIFY, result.features)
+        assertEquals(defaults.features - UserCardType.TREND, result.features)
         assertEquals(result, reload(result))
     }
 
@@ -70,7 +69,7 @@ class UserCardLayoutPolicyTest {
         val result = UserCardLayoutPolicy.restorePages(
             profileSaved = "",
             settingsSaved = "",
-            legacySaved = "LOG,ACCOUNT,NOTIFY,USE_CODE,UPDATE,ABOUT",
+            legacySaved = "LOG,ACCOUNT,TREND,USE_CODE,UPDATE,ABOUT",
             featureSaved = null
         )
 
@@ -99,7 +98,7 @@ class UserCardLayoutPolicyTest {
                 UserCardType.UPDATE, UserCardType.PLUGIN_MANAGEMENT),
             result.settings
         )
-        assertEquals(listOf(UserCardType.TREND, UserCardType.NOTIFY), result.features)
+        assertEquals(listOf(UserCardType.TREND), result.features)
         assertEquals(result, reload(result))
     }
 

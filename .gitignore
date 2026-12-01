@@ -24,14 +24,5 @@ local.properties
 *.apk
 *.aab
 
-# ── WorkBuddy 工作目录（含蓝牙密钥算法等，不能进仓库）──
-.workbuddy/
-
 # ── 本地打包/下载产物 ──
 *.zip
-
-# ── 开发过程文档（调研/草稿/清单，不进仓库）──
-docs/*
-!docs/APP_CHANGELOG.md
-!docs/ANDROID_FEATURE_MANAGEMENT.md
-!docs/插件系统-v2.md

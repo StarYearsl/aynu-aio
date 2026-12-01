@@ -65,7 +65,6 @@ import androidx.compose.ui.unit.sp
 import com.aynuaio.www.BuildConfig
 import com.aynuaio.www.R
 import com.aynuaio.www.utils.MD5Utils
-import com.aynuaio.www.utils.Notifier
 import com.aynuaio.www.api.GithubApi
 import com.aynuaio.www.api.GithubAsset
 import com.aynuaio.www.api.GithubRelease
@@ -80,7 +79,6 @@ import com.aynuaio.www.api.forgetPasswordSafe
 import com.aynuaio.www.api.updatePasswordSafe
 import com.aynuaio.www.api.updatePhoneSafe
 import com.aynuaio.www.api.updateUseCodeStatusSafe
-import com.aynuaio.www.model.DeviceInfo
 import com.aynuaio.www.model.UseCodeData
 import com.aynuaio.www.ui.theme.AppColors
 import com.aynuaio.www.ui.theme.LocalThemeMode
@@ -101,7 +99,6 @@ import kotlinx.coroutines.launch
 enum class UserCardType(val title: String) {
     ACCOUNT("账号信息"),
     USE_CODE("使用码"),
-    NOTIFY("通知"),
     TREND("消费趋势"),
     UPDATE("软件更新"),
     ABOUT("关于项目"),
@@ -290,9 +287,7 @@ fun UserScreen(
  * 写一行，而 `usingPlaintextFallback` 这个观察口从来没有人读。
  *
  * 后果不只是「少了个提示」：用户的 `loginCode` / `userId` / 手机号以明文躺在本机，
- * 界面上却一切如常，看上去仍然「已加密」。而 `SECURITY.md` 里明确写着
- * 「手机被 root 之前，这些数据是解不开的」——降级之后这句话**就不成立了**，
- * 属于文档承诺与现实不符。
+ * 界面上却一切如常，看上去仍然「已加密」，因此必须显式提醒用户。
  *
  * ⚠️ 这条**故意不做可关闭、也不进卡片排序系统**：它是安全警告，
  * 一旦能被用户隐藏或排序到角落，就等于没有提示。
@@ -488,7 +483,6 @@ private fun UserCardContent(
     when (type) {
         UserCardType.ACCOUNT -> AccountCard(phone, viewModel)
         UserCardType.USE_CODE -> UseCodeCard(useCode, viewModel)
-        UserCardType.NOTIFY -> NotifyCard()
         UserCardType.TREND -> TrendToggleCard()
         UserCardType.LOG -> LogCard(onShowLog)
         UserCardType.ABOUT -> AboutCard()

@@ -7,7 +7,7 @@ data class UserReleaseNote(val version: String, val date: String, val items: Lis
 
 /** 解析应用内精简更新日志（APP_CHANGELOG.md，仅支持 Android）。 */
 object UserReleaseNotes {
-    const val REMOTE_URL = "https://raw.githubusercontent.com/StarYearsl/aynu-aio/main/docs/APP_CHANGELOG.md"
+    const val REMOTE_URL = "https://raw.githubusercontent.com/StarYearsl/aynu-aio/main/app/src/main/assets/APP_CHANGELOG.md"
     fun local(document: String, bundled: List<UserReleaseNote>): List<UserReleaseNote> =
         parse(document).ifEmpty { bundled }
 

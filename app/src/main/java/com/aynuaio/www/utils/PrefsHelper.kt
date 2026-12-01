@@ -5,16 +5,9 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.google.gson.Gson
-import com.google.gson.JsonParser
-import com.aynuaio.www.api.NetworkModule
-import com.aynuaio.www.data.PendingSettlement
-import com.aynuaio.www.data.PendingBleOpen
 import com.aynuaio.www.data.BillHistoryCache
-import com.aynuaio.www.data.ConsumptionCachePolicy
 import com.aynuaio.www.data.PluginRepository
 import com.aynuaio.www.data.UseCodeQuota
-import com.aynuaio.www.data.shouldPreserveForRecovery
-import com.aynuaio.www.model.ActiveOrder
 import com.aynuaio.www.model.BillItem
 import org.json.JSONObject
 
@@ -34,7 +27,7 @@ object PrefsHelper {
 
     private val gson = Gson()
 
-    /** 是否已经 init 过。小组件可能在没有 Activity 的新进程里被唤起，需要一个幂等的判断 */
+    /** 是否已经 init 过。 */
     val isInitialized: Boolean get() = ::prefs.isInitialized
 
     internal val storageIdentity: Any? get() = if (isInitialized) prefs else null
@@ -135,56 +128,24 @@ object PrefsHelper {
             .putString("accountId", aid).putString("projectId", pid)
             .putString("telephone", phone).putString("userName", name ?: "").apply()
     }
-    fun clear(preserveActiveRecovery: Boolean = false) {
+    fun clear() {
         com.aynuaio.www.api.NetworkModule.updateAuth("", "", "", "", "")
         com.aynuaio.www.data.ProjectAuthRepository.clear()
         try {
             val editor = prefs.edit()
             editor.remove("loginCode").remove("userId").remove("accountId")
                 .remove("projectId").remove("telephone").remove("userName")
-                .remove("lastConsumeMoney").remove("lastConsumeTime")
-                .remove("widgetNearbyJson").remove("widgetBillJson")
-                .remove("widgetNearbyTime").remove("widgetBillTime")
-                .remove("pendingSettlements").remove("projectRoutingJson")
-                .remove("occupiedSnCode")
+                .remove("projectRoutingJson")
                 .remove("userStudentId")
                 .remove("walletBalance")
             prefs.all.keys
-                .filter {
-                    it.startsWith("consume_") ||
-                        it.startsWith("consumeTime_") ||
-                        it.startsWith("billCache_") ||
-                        (!preserveActiveRecovery && shouldPreserveForRecovery(it))
-                }
+                .filter { it.startsWith("billCache_") }
                 .forEach { editor.remove(it) }
             editor.apply()
         } catch (_: Exception) {
             // 兜底：即使加密存储清理异常也不崩溃，登录态由内存态管理
         }
     }
-
-    // ── Last device ──
-    var lastDeviceName: String get() = prefs.getString("lastDeviceName", "") ?: ""; set(v) = prefs.edit().putString("lastDeviceName", v).apply()
-
-    /**
-     * 上次使用设备的**原始**设备名（`DeviceInfo.deviceName`），只用来做寝室筛选。
-     *
-     * ⚠️ 不能拿 [lastDeviceName] 去筛寝室。[lastDeviceName] 存的是
-     * `DeviceInfo.displayName`，也就是 [com.aynuaio.www.model.DeviceInfo.formatDeviceName]
-     * 处理过的**显示名**——它会把 `-3层-` 里的楼层去掉、把结尾的「洗手台」换成「房」。
-     *
-     * 而寝室键是从**原始名**取出来的（`龙川北苑-3号楼南-3层-320`）。两边算出来的键
-     * 一个带楼层一个不带，永远不相等：绑定寝室后小组件会一直显示「请先选择设备」，
-     * 哪怕这台设备就在绑定的寝室里。实测就是这么挂的。
-     *
-     * 老用户没有这个字段（空串），调用方回退到 [lastDeviceName]——用老的短绑定值
-     * （`320房`）时靠 `endsWith` 兜底仍然能匹配上。
-     */
-    var lastDeviceRawName: String get() = prefs.getString("lastDeviceRawName", "") ?: ""; set(v) = prefs.edit().putString("lastDeviceRawName", v).apply()
-
-    var lastDeviceMac: String get() = prefs.getString("lastDeviceMac", "") ?: ""; set(v) = prefs.edit().putString("lastDeviceMac", v).apply()
-    var lastDeviceSnCode: String get() = prefs.getString("lastDeviceSnCode", "") ?: ""; set(v) = prefs.edit().putString("lastDeviceSnCode", v).apply()
-    var lastDeviceEmoji: String get() = prefs.getString("lastDeviceEmoji", "🚿") ?: "🚿"; set(v) = prefs.edit().putString("lastDeviceEmoji", v).apply()
 
     internal var installedPluginOrder: String
         get() = prefs.getString("installedPluginOrder", "").orEmpty()
@@ -195,39 +156,6 @@ object PrefsHelper {
 
     internal fun setFeaturePluginManifest(id: String, manifest: String) {
         prefs.edit().putString("featurePlugin.$id", manifest).apply()
-    }
-
-    // ── 已确认需要蓝牙开阀的设备 ──
-    private fun bleDevicesKey() = "bleDevices"
-
-    /** 该设备是否已被用户确认需要蓝牙开阀 */
-    fun isBleDevice(snCode: String): Boolean {
-        if (snCode.isEmpty()) return false
-        val raw = prefs.getString(bleDevicesKey(), "") ?: ""
-        if (raw.isEmpty()) return false
-        return raw.split(',').any { it == snCode }
-    }
-
-    /** 记住「这台需要蓝牙」（用户确认后、或蓝牙开阀成功后调用） */
-    fun markBleDevice(snCode: String) {
-        if (snCode.isEmpty()) return
-        val cur = (prefs.getString(bleDevicesKey(), "") ?: "")
-            .split(',').filter { it.isNotEmpty() }.toMutableSet()
-        if (cur.add(snCode)) {
-            prefs.edit().putString(bleDevicesKey(), cur.joinToString(",")).apply()
-            AppLogger.i("已记住蓝牙设备：$snCode")
-        }
-    }
-
-    /** 撤销「这台需要蓝牙」的标记。 */
-    fun unmarkBleDevice(snCode: String) {
-        if (snCode.isEmpty()) return
-        val cur = (prefs.getString(bleDevicesKey(), "") ?: "")
-            .split(',').filter { it.isNotEmpty() }.toMutableSet()
-        if (cur.remove(snCode)) {
-            prefs.edit().putString(bleDevicesKey(), cur.joinToString(",")).apply()
-            AppLogger.i("已撤销蓝牙设备标记（找不到水控服务）：$snCode")
-        }
     }
 
     // ── 「我的」页面卡片顺序 / 已隐藏卡片（逗号分隔的枚举名） ──
@@ -256,110 +184,6 @@ object PrefsHelper {
             .apply()
     }
 
-    // ── Active orders list ──
-    //
-    // ⚠️ 这三个都加了 [@Synchronized]：活跃订单会被 UI、前台服务、桌面小组件
-    // 三处的后台协程同时读写，而调用方普遍是「读出来 → 改 → 写回去」的模式。
-    // 没有锁时，A 加设备 1、B 加设备 2，两者基于同一份旧列表各自写回，
-    // 后写的会整份覆盖先写的——直接丢一条订单。
-    //
-    // 这只是**缓解**，不是完整解：锁的粒度是单次 get / 单次 save，
-    // 「读-改-写」这三步作为一个整体仍然不是原子的。真正的解法是
-    // 收口成一个 `ActiveOrderRepository`，用 `Mutex` 串行化并提供
-    // `update { old -> new }` 形式的原子操作。在那之前，加锁能消掉
-    // 最常见的一类竞态，而且成本只有几个注解。
-    @Synchronized
-    fun getActiveOrders(): MutableList<ActiveOrder> {
-        val json = prefs.getString("activeOrders", "[]") ?: "[]"
-        return try {
-            val array = JsonParser().parse(json).asJsonArray
-            val result = mutableListOf<ActiveOrder>()
-            for (item in array) {
-                result.add(gson.fromJson(item, ActiveOrder::class.java))
-            }
-            result
-        } catch (_: Exception) { mutableListOf() }
-    }
-
-    @Synchronized
-    fun saveActiveOrders(orders: List<ActiveOrder>) {
-        prefs.edit().putString("activeOrders", gson.toJson(orders)).apply()
-    }
-
-    @Synchronized
-    fun clearActiveOrders() = prefs.edit().remove("activeOrders").apply()
-
-    /**
-     * 蓝牙会话（JSON 字符串）。**小组件服务与 App 共用**——蓝牙关阀/结算要靠会话里的
-     * mac / randomNumber / protocolType，而小组件是另一个进程入口，读不到 ViewModel 内存。
-     */
-    var bleSessionJson: String get() = prefs.getString("bleSessionJson", "") ?: ""
-        set(v) = prefs.edit().putString("bleSessionJson", v).apply()
-
-    private fun pendingBleOpenKey(owner: String, sn: String) = "pendingBleOpen_${owner}_$sn"
-
-    @Synchronized internal fun pendingBleOpen(owner: String, sn: String): PendingBleOpen? =
-        prefs.getString(pendingBleOpenKey(owner, sn), null)?.let {
-            gson.fromJson(it, PendingBleOpen::class.java)
-        }
-
-    @Synchronized internal fun savePendingBleOpen(item: PendingBleOpen): Boolean {
-        val owner = item.session.authOwner ?: return false
-        return prefs.edit().putString(pendingBleOpenKey(owner, item.session.snCode), gson.toJson(item)).commit()
-    }
-
-    @Synchronized internal fun clearPendingBleOpen(item: PendingBleOpen) {
-        val owner = item.session.authOwner ?: return
-        if (pendingBleOpen(owner, item.session.snCode) == item) {
-            prefs.edit().remove(pendingBleOpenKey(owner, item.session.snCode)).apply()
-        }
-    }
-
-    /**
-     * 通知里「结束使用」按钮的 `PendingIntent` requestCode（按 snCode **稳定分配**）。
-     *
-     * ⚠️ 不能用 `snCode.hashCode()`：两台设备的哈希一旦碰撞，它们的按钮会共享同一个
-     * PendingIntent，**点 A 的按钮可能停了 B 的设备**。这里按 snCode 递增分配并存进
-     * Prefs —— 既保证不同设备不撞，又保证重启后数值不变（否则旧通知的按钮会失效）。
-     */
-    @Synchronized
-    fun notifyRequestCode(snCode: String): Int {
-        val key = "notifyReqCode_$snCode"
-        val existing = prefs.getInt(key, -1)
-        if (existing > 0) return existing
-        val next = prefs.getInt("notifyReqCodeNext", 7101)
-        prefs.edit().putInt(key, next).putInt("notifyReqCodeNext", next + 1).apply()
-        return next
-    }
-
-    @Synchronized
-    fun getPendingSettlements(): MutableList<PendingSettlement> {
-        val json = prefs.getString("pendingSettlements", "[]") ?: "[]"
-        return try {
-            JsonParser().parse(json).asJsonArray.mapTo(mutableListOf()) {
-                gson.fromJson(it, PendingSettlement::class.java)
-            }
-        } catch (_: Exception) {
-            mutableListOf()
-        }
-    }
-
-    @Synchronized
-    fun savePendingSettlements(items: List<PendingSettlement>) {
-        prefs.edit().putString("pendingSettlements", gson.toJson(items)).apply()
-    }
-
-    @Synchronized
-    fun recordPendingSettlement(item: PendingSettlement) {
-        val items = getPendingSettlements().filterNot { it.snCode == item.snCode } + item
-        savePendingSettlements(items)
-    }
-
-    @Synchronized
-    fun clearPendingSettlement(snCode: String) {
-        savePendingSettlements(getPendingSettlements().filterNot { it.snCode == snCode })
-    }
-
     fun getCachedBills(accountKey: String): List<BillItem> =
         BillHistoryCache.decode(prefs.getString(BillHistoryCache.keyFor(accountKey), "") ?: "")
 
@@ -380,50 +204,6 @@ object PrefsHelper {
      */
     var useMirrorDownload: Boolean get() = prefs.getBoolean("useMirrorDownload", true)
         set(v) = prefs.edit().putBoolean("useMirrorDownload", v).apply()
-
-    // ── 通知开关（「我的」页面的通知卡片）──
-    // 三个独立开关。关掉「使用中通知」只是不挂那条常驻通知，
-    // 后台监控照常跑——自动关停和结束通知不受影响。
-
-    /**
-     * 通知总开关。
-     *
-     * 关掉后**一条通知都不发**，包括前台服务那条必须挂的——
-     * 服务会先挂上再立刻摘掉（Android 不允许前台服务没有通知）。
-     * 代价是服务降级成普通后台服务，更容易被系统回收。
-     */
-    var notifyEnabled: Boolean get() = prefs.getBoolean("notifyEnabled", true)
-        set(v) = prefs.edit().putBoolean("notifyEnabled", v).apply()
-
-    /** 用水期间在通知栏常驻一条，显示已用时间 */
-    var notifyInUse: Boolean get() = prefs.getBoolean("notifyInUse", true)
-        set(v) = prefs.edit().putBoolean("notifyInUse", v).apply()
-
-    /** 用水结束时通知（手动停止） */
-    var notifyFinished: Boolean get() = prefs.getBoolean("notifyFinished", true)
-        set(v) = prefs.edit().putBoolean("notifyFinished", v).apply()
-
-    /** 设备超时自动关停时通知 */
-    var notifyAutoClose: Boolean get() = prefs.getBoolean("notifyAutoClose", true)
-        set(v) = prefs.edit().putBoolean("notifyAutoClose", v).apply()
-
-    /**
-     * 「横幅提醒」——开阀失败、设备被占用、超时自动关停要从屏幕顶上弹出来。
-     *
-     * 靠**两条渠道二选一**实现（HIGH / DEFAULT），而不是改渠道优先级：
-     * 系统禁止 App 修改已存在渠道的 importance，改不动。见 `Notifier.alertChannel`。
-     */
-    var notifyAlert: Boolean get() = prefs.getBoolean("notifyAlert", true)
-        set(v) = prefs.edit().putBoolean("notifyAlert", v).apply()
-
-    internal val hasLegacyNotificationRestrictions: Boolean
-        get() = !notifyInUse || !notifyFinished || !notifyAutoClose || !notifyAlert
-
-    /** Only after the user chooses to restore app-level options. System channels stay untouched. */
-    internal fun restoreLegacyNotificationOptions() {
-        prefs.edit().remove("notifyInUse").remove("notifyFinished")
-            .remove("notifyAutoClose").remove("notifyAlert").apply()
-    }
 
     /**
      * 「消费趋势」卡片（账单页那张统计图）是否显示。
@@ -446,114 +226,6 @@ object PrefsHelper {
     var trendCollapsed: Boolean get() = prefs.getBoolean("trendCollapsed", true)
         set(v) = prefs.edit().putBoolean("trendCollapsed", v).apply()
 
-    /**
-     * 「占用中」标记的有效期。
-     *
-     * 3 分钟是用户定的。**这不是推导出来的数**——理论上界应该是设备的自动关停窗口
-     * （对方不可能用超过那个时长），但那个值是从服务端读的 `autoDisConTime`，
-     * 代码里没有兜底、也没有实测样本，所以只能按经验取。
-     *
-     * 取值理由：徽章**不禁用按钮**（占用中仍然点得动，服务端才是最终裁判），
-     * 所以「设短」只是标签早消失一会儿，用户点一下就知道了；
-     * 而「设长」会让人看到「占用中」干脆不去点——那个代价更大。**宁可短。**
-     */
-    private const val OCCUPIED_TTL_MS = 3 * 60 * 1000L
-
-    /**
-     * 已知「被他人占用」的设备 snCode；空串表示当前没有。
-     *
-     * 小组件上点开始、发现设备正被别人用着时写入，徽章随之变成「占用中」。
-     *
-     * ⚠️ 小组件渲染是纯本地同步的，发不了网络请求，所以它**没法自己知道
-     * 设备什么时候空出来**。以前只靠「用户下次点」这个时机刷新，导致
-     * 用户从此不再点小组件的话，桌面会**永远**挂着「占用中」。现在有两条出路：
-     *
-     * 1. App 侧查到设备空了会调 [clearOccupied]（见 `MainViewModel.refreshDeviceStatus`）
-     * 2. 兜底：超过 [OCCUPIED_TTL_MS] 自动失效（见 [occupiedFor]）
-     */
-    var occupiedSnCode: String get() = prefs.getString("occupiedSnCode", "") ?: ""
-        set(v) = prefs.edit()
-            .putString("occupiedSnCode", v)
-            .putLong("occupiedAtMs", System.currentTimeMillis())
-            .apply()
-
-    /**
-     * 这台设备**现在**是不是还该显示「占用中」。
-     *
-     * 除了 snCode 对得上，还要求标记没过期——过期时**顺手把陈旧标记清掉并记一条日志**
-     * （只记一次，因为清完再进来 snCode 就是空串了）。
-     * 那条日志是给以后调这个 3 分钟用的：真实数据比再猜一轮靠谱。
-     */
-    fun occupiedFor(snCode: String): Boolean {
-        if (snCode.isEmpty()) return false
-        if (prefs.getString("occupiedSnCode", "") != snCode) return false
-        val at = prefs.getLong("occupiedAtMs", 0L)
-        if (at > 0L && System.currentTimeMillis() - at <= OCCUPIED_TTL_MS) return true
-        clearOccupied()
-        AppLogger.i("「占用中」标记超过 ${OCCUPIED_TTL_MS / 60000} 分钟，自动失效")
-        return false
-    }
-
-    /** 清掉「占用中」标记。App 查到设备已空闲、或小组件开阀成功时调用 */
-    fun clearOccupied() {
-        if (prefs.getString("occupiedSnCode", "")!!.isEmpty()) return
-        prefs.edit().remove("occupiedSnCode").remove("occupiedAtMs").apply()
-    }
-
-    /**
-     * 上次使用设备的预扣金额。
-     * 小组件开阀时拿不到 DeviceInfo（它只有 snCode），而预扣金额只存在于设备信息里，
-     * 所以单独存一份——否则小组件开阀后卡片上的预扣永远是 ¥0.00。
-     */
-    var lastDeviceWithholdMoney: Float get() = prefs.getFloat("lastDeviceWithholdMoney", 0f)
-        set(v) = prefs.edit().putFloat("lastDeviceWithholdMoney", v).apply()
-
-    /** 上次使用设备的类型名（热水器 / 洗手台 / 饮水机），小组件副标题用 */
-    var lastDeviceTypeName: String get() = prefs.getString("lastDeviceTypeName", "") ?: ""
-        set(v) = prefs.edit().putString("lastDeviceTypeName", v).apply()
-
-    // ── 小组件离线快照 ──
-
-    var widgetNearbyJson: String get() = prefs.getString("widgetNearbyJson", "") ?: ""
-        set(v) = prefs.edit().putString("widgetNearbyJson", v).apply()
-
-    var widgetNearbyTime: Long get() = prefs.getLong("widgetNearbyTime", 0L)
-        set(v) = prefs.edit().putLong("widgetNearbyTime", v).apply()
-
-    var widgetBillJson: String get() = prefs.getString("widgetBillJson", "") ?: ""
-        set(v) = prefs.edit().putString("widgetBillJson", v).apply()
-
-    var widgetBillTime: Long get() = prefs.getLong("widgetBillTime", 0L)
-        set(v) = prefs.edit().putLong("widgetBillTime", v).apply()
-
-    // 2x4 小组件的当前 tab（每个 widget id 各一份，用 "tab_<id>" 作 key）
-    fun widgetTab(id: Int): Int = prefs.getInt("widgetTab_$id", 0)
-    fun setWidgetTab(id: Int, tab: Int) { prefs.edit().putInt("widgetTab_$id", tab).apply() }
-
-    /** 该 widget 是否还在桌面上；被删掉时清掉它的 tab 记录 */
-    fun clearWidgetTab(id: Int) { prefs.edit().remove("widgetTab_$id").apply() }
-
-    // ── 上次消费 ──
-
-    /** 上次消费时间戳（毫秒），0 表示还没有记录 */
-    var lastConsumeTime: Long get() = prefs.getLong("lastConsumeTime", 0L); set(v) = prefs.edit().putLong("lastConsumeTime", v).apply()
-
-    fun lastConsumeFor(snCode: String): Float =
-        if (snCode.isEmpty()) 0f else prefs.getFloat("consume_$snCode", 0f)
-
-    fun lastConsumeTimeFor(snCode: String): Long = prefs.getLong("consumeTime_$snCode", 0L)
-
-    /** 旧账单不能覆盖刚完成的结算；零消费保留原值。 */
-    @Synchronized
-    fun recordConsume(snCode: String, amount: Double, atMs: Long = System.currentTimeMillis()) {
-        if (snCode.isEmpty() || !ConsumptionCachePolicy.shouldUpdate(amount, atMs, lastConsumeTimeFor(snCode))) return
-        prefs.edit()
-            .putFloat("consume_$snCode", amount.toFloat())
-            .putLong("consumeTime_$snCode", atMs)
-            .putLong("lastConsumeTime", maxOf(lastConsumeTime, atMs))
-            .apply()
-    }
-
     // 退出后保留当日额度，重新登录不能重新获得已耗尽的次数；不同账户不会共享额度。
     fun useCodeOwner(): String = if (accountId.isBlank() || projectId.isBlank()) "" else "$projectId:$accountId"
 
@@ -564,30 +236,4 @@ object PrefsHelper {
     fun saveUseCodeQuota(owner: String, quota: UseCodeQuota) {
         if (owner.isNotEmpty()) prefs.edit().putString("useCodeQuota_$owner", gson.toJson(quota)).apply()
     }
-
-    // ── Per-device timer ──
-    fun getStartedAt(snCode: String): Long = prefs.getLong("startedAt_$snCode", 0L)
-    fun setStartedAt(snCode: String, v: Long) = prefs.edit().putLong("startedAt_$snCode", v).apply()
-
-    // ── 自动关停倒计时（以毫秒时间戳持久化，App 重启后可恢复） ──
-    private fun autoDisconKey(snCode: String) = "autoDiscon_$snCode"
-
-    /** 剩余秒数，依据持久化的截止时间戳计算；无记录返回 0 */
-    fun getAutoDisconRemain(snCode: String): Int {
-        val deadline = prefs.getLong(autoDisconKey(snCode), 0L)
-        if (deadline <= 0L) return 0
-        val remain = ((deadline - System.currentTimeMillis()) / 1000).toInt()
-        return if (remain > 0) remain else 0
-    }
-
-    /** 设置剩余秒数，转换为截止时间戳保存 */
-    fun setAutoDisconRemain(snCode: String, seconds: Int) {
-        if (seconds <= 0) {
-            prefs.edit().remove(autoDisconKey(snCode)).apply()
-        } else {
-            prefs.edit().putLong(autoDisconKey(snCode), System.currentTimeMillis() + seconds * 1000L).apply()
-        }
-    }
-
-    fun clearAutoDiscon(snCode: String) = prefs.edit().remove(autoDisconKey(snCode)).apply()
 }

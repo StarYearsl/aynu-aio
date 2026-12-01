@@ -5,8 +5,10 @@ import org.junit.Test
 import java.io.File
 
 class UserReleaseNotesTest {
-    private fun document(): String = listOf(File("../docs/APP_CHANGELOG.md"), File("docs/APP_CHANGELOG.md"))
-        .first { it.isFile }.readText(Charsets.UTF_8)
+    private fun document(): String = listOf(
+        File("src/main/assets/APP_CHANGELOG.md"),
+        File("app/src/main/assets/APP_CHANGELOG.md")
+    ).first { it.isFile }.readText(Charsets.UTF_8)
 
     @Test fun bundledChangelogStartsEmpty() {
         assertTrue(UserReleaseNotes.parse(document()).isEmpty())

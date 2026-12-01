@@ -1,7 +1,5 @@
 package com.aynuaio.www.api
 
-import com.google.gson.Gson
-import com.aynuaio.www.model.DeviceInfo
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
@@ -20,14 +18,6 @@ import java.util.Collections
 class ProjectAuthContextTest {
     private val session = ProjectAuthContext("test-token", "101", "201", "3717", "test-phone")
     private val foreign = session.forProject("3745", mapOf("3745" to "202"))
-
-    @Test fun `device json retains its project including string IDs`() {
-        val json = """{"deviceId":22,"deviceName":"开水-测试楼","snCode":"S1","macAddress":"AABBCCDDEEFF","withholdMoney":5,"onlineStatusId":1,"bigTypeId":5,"smallTypeId":2,"smallTypeName":"开水","projectId":"3745"}"""
-        val device = Gson().fromJson(json, DeviceInfo::class.java)
-        assertEquals(3745L, device.projectId)
-        assertEquals(device, Gson().fromJson(Gson().toJson(device), DeviceInfo::class.java))
-        assertFalse(device.needsBluetoothControl)
-    }
 
     @Test fun `foreign account never falls back to login default`() {
         assertThrows(ProjectAuthException::class.java) { session.forProject("3745", emptyMap()) }
@@ -82,14 +72,15 @@ class ProjectAuthContextTest {
         assertNull(sms.url.queryParameter("loginCode"))
     }
 
-    @Test fun `all cloud and BLE request forms agree with config project`() {
+    @Test fun `POST form requests agree with config project`() {
         val api = service()
         val auth = foreign.fields()
-        val calls = listOf(api.queryUsing(snCode = "S1", auth = auth), api.downRate(snCode = "S1", auth = auth),
-            api.downRateResult("S1", auth), api.closeOrder("S1", "O1", auth),
-            api.closeOrderResult("S1", "O1", auth), api.consumeOrderResult("S1", "O1", auth),
-            api.bluetoothRateOrder("22", "AABBCCDDEEFF", "0000", "5", "2", "1", "abcd", "0", "test", auth),
-            api.bluetoothUploadData("1", "abcd", "80", "test", auth), api.bluetoothFailOrder("20261111", "test", auth))
+        val calls = listOf(
+            api.queryUnpaidBills(auth),
+            api.updateUseCodeStatus(1, auth),
+            api.generateUseCode(auth),
+            api.setUseCode("123456", auth)
+        )
         calls.forEach { call ->
             val request = authenticateProjectRequest(call.request(), session)
             assertEquals("3745", request.header("Config-Project"))
@@ -101,7 +92,7 @@ class ProjectAuthContextTest {
         }
     }
 
-    @Test fun `production safe API parses project list and concurrent requests stay isolated`() = runBlocking {
+    @Test fun `production safe API parses project list and concurrent bill requests stay isolated`() = runBlocking {
         val requests = Collections.synchronizedList(mutableListOf<Request>())
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             chain.proceed(authenticateProjectRequest(chain.request(), session))
@@ -110,7 +101,7 @@ class ProjectAuthContextTest {
             requests += request
             val data = if (request.url.encodedPath == "/user/project/list")
                 """[{"userId":101,"projectId":3717,"accountId":201},{"userId":101,"projectId":3745,"accountId":202}]"""
-                else "null"
+                else "[]"
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body("""{"success":true,"data":$data}""".toResponseBody("application/json".toMediaType())).build()
         }.build()
@@ -122,14 +113,12 @@ class ProjectAuthContextTest {
             val target = session.forProject("3745", mapped)
             (0 until 12).map { i -> async {
                 val context = if (i % 2 == 0) session else target
-                api.queryUsingSafe(snCode = context.projectId, auth = context.fields())
+                api.getProjectBillListSafe("2026-11", session, context)
             } }.awaitAll()
-            requests.filter { it.method == "POST" }.forEach {
-                val body = it.body as FormBody
-                val fields = (0 until body.size).associate { index -> body.name(index) to body.value(index) }
-                assertEquals(fields["snCode"], fields["projectId"])
-                assertEquals(fields["projectId"], it.header("Config-Project"))
-                assertEquals(if (fields["projectId"] == "3717") "201" else "202", fields["accountId"])
+            requests.filter { it.url.encodedPath == "/order/query/account/bill/list" }.forEach {
+                val projectId = it.url.queryParameter("projectId")
+                assertEquals(projectId, it.header("Config-Project"))
+                assertEquals(if (projectId == "3717") "201" else "202", it.url.queryParameter("accountId"))
             }
             assertEquals(13, requests.size)
         } finally { client.dispatcher.executorService.shutdownNow(); client.connectionPool.evictAll() }
@@ -141,7 +130,7 @@ class ProjectAuthContextTest {
             val request = authenticateProjectRequest(chain.request(), session)
             requests += request
             val data = """{"success":true,"data":[
-                {"consumeBillDTO":{"orderId":"1","deviceTypeName":"饮水机","consumeMoney":"0.15"}},
+                {"consumeBillDTO":{"orderId":"1","deviceTypeName":"热水器","consumeMoney":"0.15"}},
                 {"rechargeBillDTO":{"orderId":"2"}},
                 {"consumeBillDTO":{"orderId":"3"},"refundBillDTO":{"orderId":"3"}},
                 {"monthCardBillDTO":{"orderId":"4"}},
@@ -159,7 +148,7 @@ class ProjectAuthContextTest {
             assertEquals(listOf("3717", "3745"), requests.map { it.header("Config-Project") })
             val bill = bills.data!!.single().consumeBillDTO
             assertEquals("1", bill.orderId)
-            assertEquals("饮水机", bill.deviceTypeName)
+            assertEquals("热水器", bill.deviceTypeName)
         } finally { client.dispatcher.executorService.shutdownNow(); client.connectionPool.evictAll() }
     }
 

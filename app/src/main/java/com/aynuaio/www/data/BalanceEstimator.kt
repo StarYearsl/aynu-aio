@@ -19,14 +19,6 @@ object BalanceEstimator {
 
     fun title(): String = "趣智校园余额"
 
-    /** 账单里的日期字符串 → 毫秒时间戳；解析不了返回 0 */
-    fun billTimeMs(consumeDate: String): Long = try {
-        java.time.LocalDateTime.parse(consumeDate.replace(" ", "T"))
-            .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-    } catch (_: Exception) {
-        0L
-    }
-
     /** 拿不到余额时显示「—」而不是 0，免得被当成余额为 0。 */
     fun format(balance: Double?): String = balance?.let { "¥ ${formatMoney(it)}" } ?: "¥ —"
 

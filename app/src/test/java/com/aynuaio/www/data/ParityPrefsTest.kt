@@ -60,26 +60,6 @@ class ParityPrefsTest {
         }
     }
 
-    @Test fun `restoring legacy notifications only lifts old app level restrictions`() {
-        assertFalse(PrefsHelper.hasLegacyNotificationRestrictions)
-        PrefsHelper.notifyEnabled = false
-        PrefsHelper.notifyInUse = false
-        PrefsHelper.notifyFinished = false
-        PrefsHelper.notifyAutoClose = false
-        PrefsHelper.notifyAlert = false
-        assertTrue(PrefsHelper.hasLegacyNotificationRestrictions)
-
-        PrefsHelper.restoreLegacyNotificationOptions()
-
-        assertFalse(PrefsHelper.hasLegacyNotificationRestrictions)
-        assertTrue(PrefsHelper.notifyInUse)
-        assertTrue(PrefsHelper.notifyFinished)
-        assertTrue(PrefsHelper.notifyAutoClose)
-        assertTrue(PrefsHelper.notifyAlert)
-        assertFalse(PrefsHelper.notifyEnabled)
-        assertEquals(setOf("notifyEnabled"), values.keys)
-    }
-
     @Test fun `bundled plugin can stay removed and reinstall from its local manifest`() {
         val catalog = PluginRepository.parseCatalog(File("src/main/assets/linyu_bundled_plugins.json").readBytes())
         val catalogField = PluginRepository.javaClass.getDeclaredField("bundledCatalog").apply { isAccessible = true }
@@ -115,33 +95,5 @@ class ParityPrefsTest {
         PrefsHelper.accountId = "account-a"
         PrefsHelper.projectId = "school-a"
         assertEquals(quota, PrefsHelper.useCodeQuota())
-    }
-
-    @Test fun `old bills never replace a fresh device settlement and devices remain independent`() {
-        PrefsHelper.recordConsume("device-a", 1.25, 200)
-        PrefsHelper.recordConsume("device-a", 9.0, 100)
-        PrefsHelper.recordConsume("device-a", 7.0, 200)
-        PrefsHelper.recordConsume("device-b", 2.0, 150)
-        assertEquals(1.25f, PrefsHelper.lastConsumeFor("device-a"), 0.001f)
-        assertEquals(2.0f, PrefsHelper.lastConsumeFor("device-b"), 0.001f)
-        assertEquals(200, PrefsHelper.lastConsumeTimeFor("device-a"))
-        assertEquals(200, PrefsHelper.lastConsumeTime)
-    }
-
-    @Test fun `legacy amount is preserved and acquires timestamp only from valid consumption`() {
-        values["consume_device-a"] = 1.25f
-        PrefsHelper.recordConsume("device-a", Double.NaN, 100)
-        PrefsHelper.recordConsume("device-a", 0.0, 100)
-        assertEquals(1.25f, PrefsHelper.lastConsumeFor("device-a"), 0.001f)
-        assertEquals(0, PrefsHelper.lastConsumeTimeFor("device-a"))
-        PrefsHelper.recordConsume("device-a", 2.0, 100)
-        assertEquals(100, PrefsHelper.lastConsumeTimeFor("device-a"))
-    }
-
-    @Test fun `logout clears device amount and corresponding time together`() {
-        PrefsHelper.recordConsume("device-a", 1.0, 100)
-        PrefsHelper.clear()
-        assertEquals(0f, PrefsHelper.lastConsumeFor("device-a"), 0f)
-        assertEquals(0, PrefsHelper.lastConsumeTimeFor("device-a"))
     }
 }
