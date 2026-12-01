@@ -17,9 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -27,7 +25,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aynuaio.www.api.NetworkModule
-import com.aynuaio.www.data.InstalledPlugins
 import com.aynuaio.www.data.UjingRepository
 import com.aynuaio.www.ui.FloatingPillNavBar
 import com.aynuaio.www.ui.LaundryScreen
@@ -37,7 +34,6 @@ import com.aynuaio.www.ui.LocalToastPageTitleCenter
 import com.aynuaio.www.ui.LoginScreen
 import com.aynuaio.www.ui.LoginStep
 import com.aynuaio.www.ui.MainViewModel
-import com.aynuaio.www.ui.PluginManagementScreen
 import com.aynuaio.www.ui.ScreenCenteredAlertDialog
 import com.aynuaio.www.ui.UserScreen
 import com.aynuaio.www.ui.WalletScreen
@@ -100,9 +96,7 @@ class MainActivity : ComponentActivity() {
             var showLogoutConfirm by remember { mutableStateOf(false) }
             var userSettingsVisible by rememberSaveable { mutableStateOf(false) }
             var editingCards by rememberSaveable { mutableStateOf(false) }
-            var showPluginMarket by rememberSaveable { mutableStateOf(false) }
             val tabTitleCenters = remember { mutableStateMapOf<Int, Float>() }
-            val pluginTitleCenter = remember { mutableStateOf<Float?>(null) }
             val mainViewModel: MainViewModel = viewModel()
             val laundryViewModel: LaundryViewModel = viewModel()
 
@@ -115,7 +109,6 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(navRequest.value, isReadyForMain) {
                 val nav = navRequest.value ?: return@LaunchedEffect
                 if (!isReadyForMain) return@LaunchedEffect
-                showPluginMarket = false
                 selectTab(nav.tab)
                 navRequest.value = null
             }
@@ -178,11 +171,7 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     } else {
-                        Box(
-                            modifier = if (showPluginMarket) {
-                                Modifier.fillMaxSize().clearAndSetSemantics {}
-                            } else Modifier.fillMaxSize()
-                        ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
                             AnimatedContent(
                                 targetState = currentTab.coerceIn(0, 2),
                                 transitionSpec = {
@@ -218,8 +207,7 @@ class MainActivity : ComponentActivity() {
                                             onLogout = { showLogoutConfirm = true },
                                             onSettingsVisibilityChanged = { userSettingsVisible = it },
                                             editMode = editingCards,
-                                            onEditModeChange = { editingCards = it },
-                                            onOpenPluginMarket = { showPluginMarket = true }
+                                            onEditModeChange = { editingCards = it }
                                         )
                                     }
                                 }
@@ -234,37 +222,10 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    if (isReadyForMain && showPluginMarket) {
-                        val pluginRevision by InstalledPlugins.changes.collectAsState()
-                        val installedPlugins = remember(pluginRevision) { InstalledPlugins.all }
-                        Box(Modifier.matchParentSize().pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) awaitPointerEvent()
-                            }
-                        }) {
-                            CompositionLocalProvider(LocalToastPageTitleCenter provides { center ->
-                                pluginTitleCenter.value = center
-                            }) {
-                                PluginManagementScreen(
-                                    installed = mainViewModel.orderedPlugins(installedPlugins),
-                                    onMove = mainViewModel::moveInstalledPlugin,
-                                    onInstall = { mainViewModel.installPlugin(it) },
-                                    onUninstall = { id -> mainViewModel.uninstallPlugin(id) },
-                                    onMessage = { mainViewModel.toastMessage = it },
-                                    onDismiss = { showPluginMarket = false }
-                                )
-                            }
-                        }
-                    }
-
                     LinYuToast(
                         message = mainViewModel.toastMessage,
                         titleCenterY = {
-                            when {
-                                showPluginMarket -> pluginTitleCenter.value
-                                isReadyForMain -> tabTitleCenters[currentTab.coerceIn(0, 2)]
-                                else -> null
-                            }
+                            if (isReadyForMain) tabTitleCenters[currentTab.coerceIn(0, 2)] else null
                         },
                         onDismiss = { mainViewModel.toastMessage = null }
                     )
@@ -295,7 +256,6 @@ class MainActivity : ComponentActivity() {
                                         mainViewModel.logout()
                                         laundryViewModel.onAppLogout()
                                         editingCards = false
-                                        showPluginMarket = false
                                         hasQzxyLogin = false
                                         ujingOnboardingDone = false
                                     },
@@ -316,7 +276,6 @@ class MainActivity : ComponentActivity() {
                                     mainViewModel.logout()
                                     laundryViewModel.onAppLogout()
                                     editingCards = false
-                                    showPluginMarket = false
                                     hasQzxyLogin = false
                                     ujingOnboardingDone = false
                                     userSettingsVisible = false

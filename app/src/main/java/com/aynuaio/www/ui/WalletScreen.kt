@@ -38,7 +38,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.aynuaio.www.R
 import com.aynuaio.www.data.BalanceEstimator
-import com.aynuaio.www.data.InstalledPlugins
 import com.aynuaio.www.model.BillDTO
 import com.aynuaio.www.model.BillItem
 import com.aynuaio.www.ui.theme.AppColors
@@ -53,6 +52,7 @@ fun WalletScreen(viewModel: MainViewModel) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         viewModel.refreshWallet()
+        viewModel.loadUseCode()
         viewModel.loadBills()
         viewModel.loadSchoolName()
         viewModel.loadUnpaidBills()
@@ -62,7 +62,6 @@ fun WalletScreen(viewModel: MainViewModel) {
     var pendingDeduct by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     var trendEnabled by remember { mutableStateOf(PrefsHelper.trendEnabled) }
-    val trendInstalled = InstalledPlugins.CONSUMPTION_TREND in installedPluginIds()
 
     var pullRefreshing by remember { mutableStateOf(false) }
     val pullState = rememberPullRefreshState(
@@ -142,13 +141,16 @@ fun WalletScreen(viewModel: MainViewModel) {
 
             Spacer(Modifier.height(24.dp))
 
-            if (trendInstalled && trendEnabled) {
+            if (trendEnabled) {
                 SpendingTrendCard(
                     bills = viewModel.billHistory,
                     loading = viewModel.isLoadingBills && viewModel.billHistory.isEmpty()
                 )
                 Spacer(Modifier.height(24.dp))
             }
+
+            UseCodeCard(useCode = viewModel.useCodeData, viewModel = viewModel)
+            Spacer(Modifier.height(24.dp))
 
             Text("账单", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AppColors.TextPrimary)
             Text("最近20次消费记录", fontSize = 12.sp, color = AppColors.TextSecondary)

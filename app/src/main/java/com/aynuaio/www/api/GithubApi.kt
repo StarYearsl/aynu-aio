@@ -31,21 +31,10 @@ data class GithubRelease(
     val apkAsset: GithubAsset? get() = assets.firstOrNull { it.name.endsWith(".apk", true) }
 }
 
-/** GitHub 仓库信息 */
-data class GithubRepoInfo(
-    val fullName: String,
-    val description: String,
-    val stars: Int,
-    val ownerLogin: String,
-    val ownerAvatar: String,
-    val htmlUrl: String
-)
-
 /**
- * GitHub 公开 API 客户端（读取本项目的 Release / 仓库信息）。
+ * GitHub 公开 API 客户端（读取本项目的 Release 信息）。
  *
- * ⚠️ 国内网络访问 api.github.com 可能失败，所有方法失败时返回 null，
- * 调用方应做降级处理（提示用户手动访问仓库）。
+ * ⚠️ 国内网络访问 api.github.com 可能失败，所有方法失败时返回 null / 空列表。
  */
 object GithubApi {
     private const val BASE = "https://api.github.com"
@@ -117,27 +106,4 @@ object GithubApi {
             else GithubAsset(name, url, a.get("size")?.asLong ?: 0L)
         } ?: emptyList()
     )
-
-    /** 仓库信息；失败返回 null */
-    suspend fun fetchRepoInfo(): GithubRepoInfo? {
-        val json = getJson("/repos/$REPO") ?: return null
-        return try {
-            val o = JsonParser.parseString(json).asJsonObject
-            val owner = o.getAsJsonObject("owner")
-            GithubRepoInfo(
-                fullName = o.get("full_name")?.asString ?: REPO,
-                description = o.get("description")?.asString ?: "",
-                stars = o.get("stargazers_count")?.asInt ?: 0,
-                ownerLogin = owner?.get("login")?.asString ?: "",
-                ownerAvatar = owner?.get("avatar_url")?.asString ?: "",
-                htmlUrl = o.get("html_url")?.asString ?: "https://github.com/$REPO"
-            )
-        } catch (e: Exception) {
-            AppLogger.e("解析 GitHub 仓库信息失败", e)
-            null
-        }
-    }
-
-    /** 仓库主页（降级跳转用，不依赖网络） */
-    const val REPO_URL = "https://github.com/$REPO"
 }
