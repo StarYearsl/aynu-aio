@@ -27,15 +27,15 @@ tasks.named("preBuild").configure { dependsOn(copyUserReleaseNotes) }
 
 android {
     sourceSets.getByName("main").assets.srcDir(releaseNotesAssets)
-    namespace = "com.hualala.linyu"
+    namespace = "com.aynuaio.www"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.hualala.linyu"
+        applicationId = "com.aynuaio.www"
         minSdk = 26
         targetSdk = 36
-        versionCode = 21
-        versionName = "3.2.0"
+        versionCode = 1
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

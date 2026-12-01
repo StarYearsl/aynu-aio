@@ -1,28 +1,21 @@
 # 安全说明
 
-本文说明淋浴（LinYu）在安全方面做了什么、没做什么，以及**你该如何确认自己装的是正版**。
+本文说明安师大杂烩（`aynu-aio`）在安全方面的设计（仅支持 Android）。
 
-> 请从下列项目发行页下载。Android APK 可核对签名证书指纹，iOS IPA 按教程自行签名。
+> 请仅从项目官方 GitHub 发行页下载 Android APK。
 
 ---
 
 ## 一、从哪下载
 
-GitHub 和 Gitee 镜像提供同一份安装包。
-
 | 渠道 | 地址 | 说明 |
 |---|---|---|
-| 主仓库 GitHub | [发行页](https://github.com/yehu-imei/linyu/releases/latest) | Android APK 与 iOS IPA |
-| 主仓库 Gitee 镜像 | [发行页](https://gitee.com/yehu-imei/linyu/releases) | Android APK 与 iOS IPA |
-| iOS 仓库 GitHub | [发行页](https://github.com/yehu-imei/linyu-ios/releases/latest) | iOS IPA |
-| iOS 仓库 Gitee 镜像 | [发行页](https://gitee.com/yehu-imei/linyu-ios/releases) | iOS IPA |
+| GitHub | [发行页](https://github.com/StarYearsl/aynu-aio/releases/latest) | Android APK |
 
-iOS IPA 安装后使用用户自己的签名。以下证书指纹用于校验 Android APK。 [iOS 安装教程](https://github.com/yehu-imei/Guides/blob/main/Tutorial/.ipa%E7%9A%84%E5%AE%89%E8%A3%85.md)
+**除此之外的任何来源均非官方发布。** 包括但不限于：
 
-**除此之外的任何来源都不是我们发的。** 包括但不限于：
-
-- 第三方应用市场、网盘里别人上传的「淋浴.apk」
-- 群里、贴吧里传的安装包
+- 第三方应用市场、网盘里别人上传的安装包
+- 群里、贴吧里流传的安装包
 - 打着「去广告版」「破解版」「优化版」旗号的版本
 
 ---
