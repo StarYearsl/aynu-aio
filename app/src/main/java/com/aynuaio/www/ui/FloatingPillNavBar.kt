@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.aynuaio.www.ui.theme.AppColors
 
 /**
- * 悬浮胶囊底栏：两个页面（0 账单 / 1 我的），单一高亮滑块跟随选中项。
+ * 悬浮胶囊底栏：三个页面（0 洗衣 / 1 洗澡 / 2 我的），单一高亮滑块跟随选中项并随主题色平滑过渡。
  */
 @Composable
 fun FloatingPillNavBar(
@@ -44,7 +44,7 @@ fun FloatingPillNavBar(
 ) {
     val haptic = LocalHapticFeedback.current
     val isDark = AppColors.isDark
-    val clampedTab = currentTab.coerceIn(0, 1)
+    val clampedTab = currentTab.coerceIn(0, 2)
 
     Box(
         modifier = modifier
@@ -59,10 +59,10 @@ fun FloatingPillNavBar(
             border = BorderStroke(1.dp, if (isDark) Color(0x28FFFFFF) else Color(0x18000000)),
             shadowElevation = 10.dp,
             tonalElevation = 0.dp,
-            modifier = Modifier.width(196.dp)
+            modifier = Modifier.width(276.dp)
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(4.dp)) {
-                val itemWidth = maxWidth / 2
+                val itemWidth = maxWidth / 3
 
                 val animatedOffset by animateDpAsState(
                     targetValue = itemWidth * clampedTab,
@@ -80,16 +80,40 @@ fun FloatingPillNavBar(
                 ) {}
 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    NavBarTabItem(Modifier.weight(1f), "账单", painterResource(R.drawable.ic_receipt_long), clampedTab == 0, isDark) {
+                    NavBarTabItem(
+                        Modifier.weight(1f),
+                        "洗衣",
+                        painterResource(R.drawable.ic_local_laundry_service),
+                        clampedTab == 0,
+                        isDark
+                    ) {
                         if (clampedTab != 0) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onTabSelected(0)
                         }
                     }
-                    NavBarTabItem(Modifier.weight(1f), "我的", rememberVectorPainter(Icons.Default.Person), clampedTab == 1, isDark) {
+                    NavBarTabItem(
+                        Modifier.weight(1f),
+                        "洗澡",
+                        painterResource(R.drawable.ic_shower),
+                        clampedTab == 1,
+                        isDark
+                    ) {
                         if (clampedTab != 1) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onTabSelected(1)
+                        }
+                    }
+                    NavBarTabItem(
+                        Modifier.weight(1f),
+                        "我的",
+                        rememberVectorPainter(Icons.Default.Person),
+                        clampedTab == 2,
+                        isDark
+                    ) {
+                        if (clampedTab != 2) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onTabSelected(2)
                         }
                     }
                 }

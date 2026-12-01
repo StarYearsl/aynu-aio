@@ -94,4 +94,17 @@ class AppLoggerMaskingTest {
         assertTrue(line.contains("191****2082"))
         assertFalse(line.contains("19112342082"))
     }
+
+    @Test
+    fun `ujing bearer token captcha and mobile are masked`() {
+        val line = masked("Authorization: Bearer eyJhbGciOi.abc.def {\"mobile\":\"13800138000\",\"captcha\":\"654321\",\"token\":\"jwt_secret\"}")
+        assertTrue(line.contains("Bearer ***"))
+        assertTrue(line.contains("mobile=***"))
+        assertTrue(line.contains("captcha=***"))
+        assertTrue(line.contains("token=***"))
+        assertFalse(line.contains("eyJhbGciOi"))
+        assertFalse(line.contains("13800138000"))
+        assertFalse(line.contains("654321"))
+        assertFalse(line.contains("jwt_secret"))
+    }
 }

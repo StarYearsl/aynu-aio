@@ -58,7 +58,7 @@ fun DeductConfirmDialog(
                 Spacer(Modifier.height(12.dp))
                 Text(
                     if (known) "将从校园卡扣除以上金额，是否继续？"
-                    else "无法确认扣款金额，请到账单页核对。",
+                    else "无法确认扣款金额，请到洗澡页核对。",
                     color = if (known) AppColors.TextSecondary else AppColors.Warning,
                     fontSize = 11.sp
                 )

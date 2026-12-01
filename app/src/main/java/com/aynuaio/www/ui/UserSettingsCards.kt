@@ -38,7 +38,7 @@ internal fun TrendToggleCard() {
                     color = AppColors.TextPrimary)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    if (enabled) "在账单页显示消费统计图" else "已隐藏账单页的消费统计图",
+                    if (enabled) "在洗澡页显示消费统计图" else "已隐藏洗澡页的消费统计图",
                     color = AppColors.TextSecondary, fontSize = 13.sp
                 )
             }

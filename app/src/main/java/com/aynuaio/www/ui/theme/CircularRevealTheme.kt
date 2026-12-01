@@ -6,6 +6,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -41,6 +43,7 @@ fun CircularRevealThemeHost(
     themeModeState: MutableState<ThemeMode>,
     onThemeChanged: (ThemeMode) -> Unit,
     onThemePreview: ((ThemeMode) -> Unit)? = null,   // 在"内容切换点"回调，用于同步状态栏
+    pageAccent: PageAccent = PageAccent.BLUE,
     content: @Composable () -> Unit
 ) {
     val currentMode by themeModeState
@@ -128,8 +131,23 @@ fun CircularRevealThemeHost(
         LocalThemeReveal provides controller
     ) {
         Box(Modifier.fillMaxSize()) {
-            LinYuThemeSpecific(displayMode) {
-                Box(modifier = Modifier.fillMaxSize().background(LocalAppColors.current.Background)) {
+            LinYuThemeSpecific(displayMode, pageAccent) {
+                val colors = LocalAppColors.current
+                Box(modifier = Modifier.fillMaxSize().background(colors.Background)) {
+                    // 顶部克制的环境主题微光，随页面主题色（清新绿 ↔ 经典蓝）平滑过渡
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp)
+                            .background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    colors = listOf(
+                                        colors.Accent.copy(alpha = if (colors.isDark) 0.11f else 0.08f),
+                                        androidx.compose.ui.graphics.Color.Transparent
+                                    )
+                                )
+                            )
+                    )
                     content()
                 }
             }

@@ -6,7 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.aynuaio.www.api.UjingApi
 import com.aynuaio.www.data.AuthRepository
+import com.aynuaio.www.data.UjingRepository
 import com.aynuaio.www.model.LoginData
 import com.aynuaio.www.utils.AppLogger
 import com.aynuaio.www.utils.PrefsHelper
@@ -17,11 +19,33 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** 统一双账号登录步骤：先登录趣智校园（洗澡），再登录 U净（洗衣）。 */
+enum class LoginStep { QZXY, UJING }
+
 class LoginViewModel : ViewModel() {
+    var step by mutableStateOf(LoginStep.QZXY)
+        private set
+
     var phone by mutableStateOf("")
         private set
     var password by mutableStateOf("")
     var smsCode by mutableStateOf("")
+
+    // ── 步骤 2：U净洗衣短信验证 ──
+    var ujingPhone by mutableStateOf("")
+        private set
+    var ujingCaptcha by mutableStateOf("")
+    var isSendingUjingCode by mutableStateOf(false)
+        private set
+    var ujingCountdown by mutableStateOf(0)
+        private set
+    var isUjingLoading by mutableStateOf(false)
+        private set
+    var ujingErrorMessage by mutableStateOf<String?>(null)
+    var ujingLoginSuccess by mutableStateOf(false)
+        private set
+    val canEditUjingFields: Boolean get() = !isUjingLoading && !ujingLoginSuccess
+    private var ujingCountdownJob: Job? = null
     /**
      * 默认走手机号验证码。
      *
@@ -209,6 +233,85 @@ class LoginViewModel : ViewModel() {
         password = if (isSmsMode) "" else savedCredential?.takeIf { it.phone == phone }?.password.orEmpty()
         smsCode = ""
     }
+    fun startUjingStep(prefillPhone: String) {
+        step = LoginStep.UJING
+        ujingErrorMessage = null
+        ujingLoginSuccess = false
+        val cleaned = prefillPhone.filter(Char::isDigit).take(11)
+        if (ujingPhone.isBlank() && cleaned.isNotBlank()) {
+            ujingPhone = cleaned
+        }
+    }
+
+    fun updateUjingPhone(value: String) {
+        if (!canEditUjingFields) return
+        val digits = value.filter(Char::isDigit).take(11)
+        if (digits == ujingPhone) return
+        ujingPhone = digits
+        ujingCaptcha = ""
+        ujingErrorMessage = null
+    }
+
+    fun sendUjingCaptcha() {
+        if (!canEditUjingFields || isSendingUjingCode || ujingCountdown > 0) return
+        if (ujingPhone.length != 11) {
+            ujingErrorMessage = "请输入 11 位手机号"
+            return
+        }
+        val targetPhone = ujingPhone
+        isSendingUjingCode = true
+        ujingErrorMessage = null
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { UjingApi.sendCaptcha(targetPhone) }
+                startUjingCountdown()
+            } catch (e: Exception) {
+                ujingErrorMessage = UserFeedback.message(e.message, "验证码发送失败，请稍后重试")
+            } finally {
+                isSendingUjingCode = false
+            }
+        }
+    }
+
+    private fun startUjingCountdown() {
+        ujingCountdownJob?.cancel()
+        ujingCountdown = 60
+        ujingCountdownJob = viewModelScope.launch {
+            while (ujingCountdown > 0) {
+                delay(1_000)
+                ujingCountdown -= 1
+            }
+        }
+    }
+
+    fun loginUjing() {
+        if (!canEditUjingFields) return
+        if (ujingPhone.length != 11) {
+            ujingErrorMessage = "请输入 11 位手机号"
+            return
+        }
+        if (ujingCaptcha.length < 4) {
+            ujingErrorMessage = "请输入短信验证码"
+            return
+        }
+        val targetPhone = ujingPhone
+        val code = ujingCaptcha
+        isUjingLoading = true
+        ujingErrorMessage = null
+        viewModelScope.launch {
+            try {
+                val token = withContext(Dispatchers.IO) { UjingApi.login(targetPhone, code) }
+                UjingRepository.saveSession(targetPhone, token)
+                ujingLoginSuccess = true
+            } catch (e: Exception) {
+                ujingErrorMessage = UserFeedback.message(e.message, "U净登录失败，请重试")
+            } finally {
+                ujingCaptcha = LoginSecretPolicy.clearSmsCode(ujingCaptcha)
+                isUjingLoading = false
+            }
+        }
+    }
+
     fun resetResult() {
         smsRequests.reset()
         smsFormRevision++
@@ -221,5 +324,16 @@ class LoginViewModel : ViewModel() {
         loadedCredential = false
         loginResult = null
         refreshSmsCountdown()
+
+        ujingCountdownJob?.cancel()
+        ujingCountdownJob = null
+        step = LoginStep.QZXY
+        ujingPhone = ""
+        ujingCaptcha = ""
+        isSendingUjingCode = false
+        ujingCountdown = 0
+        isUjingLoading = false
+        ujingErrorMessage = null
+        ujingLoginSuccess = false
     }
 }

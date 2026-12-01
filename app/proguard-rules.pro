@@ -76,3 +76,7 @@
 # ── Jetpack Security (EncryptedSharedPreferences) ──
 -keep class androidx.security.** { *; }
 -dontwarn androidx.security.**
+
+# ── ZXing Embedded (QR Scanner) ──
+-keep class com.journeyapps.** { *; }
+-dontwarn com.google.zxing.**

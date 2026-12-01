@@ -123,6 +123,7 @@ fun UserScreen(
     phone: String,
     onLogout: () -> Unit,
     viewModel: MainViewModel? = null,
+    laundryViewModel: LaundryViewModel? = null,
     onSettingsVisibilityChanged: (Boolean) -> Unit = {},
     editMode: Boolean,
     onEditModeChange: (Boolean) -> Unit,
@@ -131,6 +132,7 @@ fun UserScreen(
     LaunchedEffect(Unit) {
         viewModel?.loadUseCode()
         viewModel?.loadAccountInfo()
+        laundryViewModel?.syncFromStorage()
     }
     val useCode = viewModel?.useCodeData
     val installedPlugins = installedPluginIds()
@@ -188,6 +190,7 @@ fun UserScreen(
             phone = phone,
             useCode = useCode,
             viewModel = viewModel,
+            laundryViewModel = laundryViewModel,
             editMode = editMode,
             onEditModeChange = onEditModeChange,
             installedPlugins = installedPlugins,
@@ -271,7 +274,7 @@ fun UserScreen(
             if (type == UserCardType.PLUGIN_MANAGEMENT) {
                 PluginManagementEntry(onOpenPluginMarket)
             } else {
-                UserCardContent(type, phone, useCode, viewModel, { showLogViewer = true })
+                UserCardContent(type, phone, useCode, viewModel, laundryViewModel, { showLogViewer = true })
             }
         }
         Spacer(Modifier.height(100.dp)) // 底部留出悬浮导航栏空间
@@ -331,6 +334,7 @@ private fun SettingsScreen(
     phone: String,
     useCode: UseCodeData?,
     viewModel: MainViewModel?,
+    laundryViewModel: LaundryViewModel?,
     editMode: Boolean,
     onEditModeChange: (Boolean) -> Unit,
     installedPlugins: Set<String>,
@@ -417,13 +421,13 @@ private fun SettingsScreen(
                                 onMove = onMoveOutOfFeatures,
                                 spacing = 8.dp
                             ) { feature ->
-                                UserCardContent(feature, phone, useCode, viewModel, onShowLog)
+                                UserCardContent(feature, phone, useCode, viewModel, laundryViewModel, onShowLog)
                             }
                         }
                     }
                 }
             } else {
-                UserCardContent(type, phone, useCode, viewModel, onShowLog)
+                UserCardContent(type, phone, useCode, viewModel, laundryViewModel, onShowLog)
             }
         }
         OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth(),
@@ -478,10 +482,11 @@ private fun UserCardContent(
     phone: String,
     useCode: UseCodeData?,
     viewModel: MainViewModel?,
+    laundryViewModel: LaundryViewModel?,
     onShowLog: () -> Unit
 ) {
     when (type) {
-        UserCardType.ACCOUNT -> AccountCard(phone, viewModel)
+        UserCardType.ACCOUNT -> AccountCard(phone, viewModel, laundryViewModel)
         UserCardType.USE_CODE -> UseCodeCard(useCode, viewModel)
         UserCardType.TREND -> TrendToggleCard()
         UserCardType.LOG -> LogCard(onShowLog)
@@ -633,10 +638,12 @@ private fun EditableCardSlot(
 @Composable
 private fun AccountCard(
     phone: String,
-    viewModel: MainViewModel?
+    viewModel: MainViewModel?,
+    laundryViewModel: LaundryViewModel? = null
 ) {
     var showChangePhone by remember { mutableStateOf(false) }
     var showChangePassword by remember { mutableStateOf(false) }
+    var showUjingLogin by remember { mutableStateOf(false) }
     var manageExpanded by remember { mutableStateOf(false) }
 
     // ViewModel 的 State 优先（能触发重组），没有就退回 Prefs 里的持久化值
@@ -647,6 +654,15 @@ private fun AccountCard(
         ?: PrefsHelper.userStudentId.takeIf { it.isNotEmpty() }
     // 学校名走 /project/info/triple 自动填，不再让用户手输——服务端本来就有
     val school = viewModel?.schoolName?.takeIf { it.isNotEmpty() } ?: PrefsHelper.schoolName
+    val ujingLoggedIn = laundryViewModel?.ujingLoggedIn == true
+    val ujingMobile = laundryViewModel?.ujingMobile.orEmpty()
+    val ujingDisplay = if (ujingLoggedIn && ujingMobile.length == 11) {
+        "${ujingMobile.take(3)}****${ujingMobile.takeLast(4)}"
+    } else if (ujingLoggedIn) {
+        "已登录"
+    } else {
+        "未登录"
+    }
 
     BaseCard {
         Column(Modifier.padding(20.dp)) {
@@ -670,6 +686,8 @@ private fun AccountCard(
                     InfoRow("学号", studentId)
                 }
             }
+            Spacer(Modifier.height(10.dp))
+            InfoRow("U净洗衣", ujingDisplay)
             viewModel?.accountInfoError?.let { message ->
                 TextButton(onClick = { viewModel.loadAccountInfo() }) {
                     Text(message, fontSize = 12.sp, color = AppColors.Accent)
@@ -677,7 +695,7 @@ private fun AccountCard(
             }
 
             // 账号管理默认收起。这两件事一年用不上一次，铺在卡片里纯占地方；
-            // 但换手机号/改密码又是必须有的出口，所以做成可展开而不是直接删掉。
+            // 但换手机号/改密码/绑定U净又是必须有的出口，所以做成可展开而不是直接删掉。
             Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = AppColors.Border)
             CollapsibleHeader("账号管理", manageExpanded) { manageExpanded = !manageExpanded }
@@ -692,6 +710,13 @@ private fun AccountCard(
                     TextButton(onClick = { showChangePassword = true }) {
                         Text("修改密码", fontSize = 13.sp, color = AppColors.Accent)
                     }
+                    TextButton(onClick = { showUjingLogin = true }) {
+                        Text(
+                            if (ujingLoggedIn) "切换U净" else "登录U净",
+                            fontSize = 13.sp,
+                            color = AppColors.Accent
+                        )
+                    }
                 }
             }
         }
@@ -702,6 +727,17 @@ private fun AccountCard(
     }
     if (showChangePassword) {
         ChangePasswordDialog(viewModel) { showChangePassword = false }
+    }
+    if (showUjingLogin) {
+        UjingLoginDialog(
+            initialPhone = ujingMobile.ifBlank { phone },
+            onDismiss = { showUjingLogin = false },
+            onLoginSuccess = {
+                showUjingLogin = false
+                laundryViewModel?.onUjingLoginSuccess { msg -> viewModel?.toastMessage = msg }
+                viewModel?.toastMessage = "U净洗衣账号已登录"
+            }
+        )
     }
 }
 

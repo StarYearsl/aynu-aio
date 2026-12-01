@@ -98,9 +98,10 @@ object AppLogger {
         //
         // `useCode`（使用码）单独列出：它是能在物理键盘上开阀的凭证，属于该保护的。
         // `userId` / `accountId` 是账号标识，登录响应体会原样进日志，必须遮。
+        r = r.replace(Regex("(?i)Bearer\\s+[A-Za-z0-9._-]+")) { "Bearer ***" }
         r = r.replace(
             Regex(
-                "(?i)(password|loginCode|secret|telPhone|telephone|smsCode|useCode|userId|accountId" +
+                "(?i)(password|loginCode|secret|telPhone|telephone|mobile|smsCode|captcha|token|useCode|userId|accountId" +
                     "|(?<![A-Za-z])code)[\"']?\\s*[:=]\\s*[\"']?([^\"'&\\s,}]+)"
             )
         ) { m -> "${m.groupValues[1]}=***" }

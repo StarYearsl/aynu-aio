@@ -28,10 +28,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aynuaio.www.api.NetworkModule
 import com.aynuaio.www.data.InstalledPlugins
+import com.aynuaio.www.data.UjingRepository
 import com.aynuaio.www.ui.FloatingPillNavBar
+import com.aynuaio.www.ui.LaundryScreen
+import com.aynuaio.www.ui.LaundryViewModel
 import com.aynuaio.www.ui.LinYuToast
 import com.aynuaio.www.ui.LocalToastPageTitleCenter
 import com.aynuaio.www.ui.LoginScreen
+import com.aynuaio.www.ui.LoginStep
 import com.aynuaio.www.ui.MainViewModel
 import com.aynuaio.www.ui.PluginManagementScreen
 import com.aynuaio.www.ui.ScreenCenteredAlertDialog
@@ -39,15 +43,16 @@ import com.aynuaio.www.ui.UserScreen
 import com.aynuaio.www.ui.WalletScreen
 import com.aynuaio.www.ui.theme.CircularRevealThemeHost
 import com.aynuaio.www.ui.theme.ThemeMode
+import com.aynuaio.www.ui.theme.resolvePageAccent
 import com.aynuaio.www.utils.AppLogger
 import com.aynuaio.www.utils.PrefsHelper
 
-/** 一次「从外部跳进来」的请求：落到哪个 tab（0 账单 / 1 我的） */
+/** 一次「从外部跳进来」的请求：落到哪个 tab（0 洗衣 / 1 洗澡 / 2 我的） */
 data class NavRequest(val tab: Int)
 
 class MainActivity : ComponentActivity() {
     companion object {
-        /** 从外部跳进来时要打开哪个底部 tab（0 账单 / 1 我的） */
+        /** 从外部跳进来时要打开哪个底部 tab（0 洗衣 / 1 洗澡 / 2 我的） */
         const val EXTRA_TAB = "linyu_tab"
     }
 
@@ -71,6 +76,7 @@ class MainActivity : ComponentActivity() {
 
         val hasToken = PrefsHelper.isLoggedIn
         if (hasToken) NetworkModule.restoreFromPrefs()
+        val initialUjingDone = UjingRepository.hasValidSession() || PrefsHelper.ujingOnboardingSkipped
 
         setContent {
             val themeModeState = remember {
@@ -80,8 +86,16 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            var isLoggedIn by rememberSaveable { mutableStateOf(hasToken) }
-            var currentTab by rememberSaveable { mutableStateOf((navRequest.value?.tab ?: 0).coerceIn(0, 1)) }
+            var hasQzxyLogin by rememberSaveable { mutableStateOf(hasToken) }
+            var ujingOnboardingDone by rememberSaveable { mutableStateOf(initialUjingDone) }
+            val isReadyForMain = hasQzxyLogin && ujingOnboardingDone
+
+            val initialTab = (navRequest.value?.tab ?: 0).coerceIn(0, 2)
+            var currentTab by rememberSaveable { mutableStateOf(initialTab) }
+            // 记录上一次停留的功能页（0 洗衣 / 1 洗澡），供「我的」页跟随主题色使用
+            var lastServiceTab by rememberSaveable {
+                mutableStateOf(if (initialTab == 1) 1 else 0)
+            }
             var showKickedDialog by remember { mutableStateOf(false) }
             var showLogoutConfirm by remember { mutableStateOf(false) }
             var userSettingsVisible by rememberSaveable { mutableStateOf(false) }
@@ -90,14 +104,23 @@ class MainActivity : ComponentActivity() {
             val tabTitleCenters = remember { mutableStateMapOf<Int, Float>() }
             val pluginTitleCenter = remember { mutableStateOf<Float?>(null) }
             val mainViewModel: MainViewModel = viewModel()
+            val laundryViewModel: LaundryViewModel = viewModel()
 
-            LaunchedEffect(navRequest.value, isLoggedIn) {
+            fun selectTab(tab: Int) {
+                val target = tab.coerceIn(0, 2)
+                if (target == 0 || target == 1) lastServiceTab = target
+                currentTab = target
+            }
+
+            LaunchedEffect(navRequest.value, isReadyForMain) {
                 val nav = navRequest.value ?: return@LaunchedEffect
-                if (!isLoggedIn) return@LaunchedEffect
+                if (!isReadyForMain) return@LaunchedEffect
                 showPluginMarket = false
-                currentTab = nav.tab.coerceIn(0, 1)
+                selectTab(nav.tab)
                 navRequest.value = null
             }
+
+            val pageAccent = resolvePageAccent(currentTab, lastServiceTab)
 
             CircularRevealThemeHost(
                 themeModeState = themeModeState,
@@ -106,27 +129,28 @@ class MainActivity : ComponentActivity() {
                 },
                 onThemePreview = { mode ->
                     updateStatusBarColor(mode)
-                }
+                },
+                pageAccent = pageAccent
             ) {
-                LaunchedEffect(mainViewModel.kickedOut, isLoggedIn) {
-                    if (mainViewModel.kickedOut && !showKickedDialog && isLoggedIn) {
+                LaunchedEffect(mainViewModel.kickedOut, hasQzxyLogin) {
+                    if (mainViewModel.kickedOut && !showKickedDialog && hasQzxyLogin) {
                         showKickedDialog = true
                     }
                 }
 
                 val lifecycleOwner = LocalLifecycleOwner.current
-                DisposableEffect(lifecycleOwner, isLoggedIn) {
+                DisposableEffect(lifecycleOwner, isReadyForMain) {
                     val observer = LifecycleEventObserver { _, event ->
                         when (event) {
                             Lifecycle.Event.ON_RESUME -> {
-                                if (isLoggedIn) mainViewModel.startKickWatch()
+                                if (isReadyForMain) mainViewModel.startKickWatch()
                             }
                             Lifecycle.Event.ON_PAUSE -> mainViewModel.stopKickWatch()
                             else -> {}
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
-                    if (isLoggedIn &&
+                    if (isReadyForMain &&
                         lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
                     ) {
                         mainViewModel.startKickWatch()
@@ -138,13 +162,21 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Box(modifier = Modifier.fillMaxSize()) {
-                    if (!isLoggedIn) {
-                        LoginScreen(onLoginSuccess = { phone ->
-                            mainViewModel.beginSession()
-                            mainViewModel.phone = phone
-                            isLoggedIn = true
-                            currentTab = 0
-                        })
+                    if (!isReadyForMain) {
+                        LoginScreen(
+                            initialStep = if (hasQzxyLogin) LoginStep.UJING else LoginStep.QZXY,
+                            initialUjingPhone = PrefsHelper.telephone,
+                            onQzxyLoginSuccess = { phone ->
+                                mainViewModel.beginSession()
+                                mainViewModel.phone = phone
+                                hasQzxyLogin = true
+                            },
+                            onAllDone = {
+                                ujingOnboardingDone = true
+                                laundryViewModel.syncFromStorage()
+                                selectTab(0)
+                            }
+                        )
                     } else {
                         Box(
                             modifier = if (showPluginMarket) {
@@ -152,7 +184,7 @@ class MainActivity : ComponentActivity() {
                             } else Modifier.fillMaxSize()
                         ) {
                             AnimatedContent(
-                                targetState = currentTab.coerceIn(0, 1),
+                                targetState = currentTab.coerceIn(0, 2),
                                 transitionSpec = {
                                     val forward = targetState > initialState
                                     val springSpec = spring<IntOffset>(dampingRatio = 0.78f, stiffness = 420f)
@@ -174,10 +206,15 @@ class MainActivity : ComponentActivity() {
                                     tabTitleCenters[tab] = center
                                 }) {
                                     when (tab) {
-                                        0 -> WalletScreen(viewModel = mainViewModel)
+                                        0 -> LaundryScreen(
+                                            viewModel = laundryViewModel,
+                                            onToast = { mainViewModel.toastMessage = it }
+                                        )
+                                        1 -> WalletScreen(viewModel = mainViewModel)
                                         else -> UserScreen(
                                             phone = mainViewModel.phone,
                                             viewModel = mainViewModel,
+                                            laundryViewModel = laundryViewModel,
                                             onLogout = { showLogoutConfirm = true },
                                             onSettingsVisibilityChanged = { userSettingsVisible = it },
                                             editMode = editingCards,
@@ -189,15 +226,15 @@ class MainActivity : ComponentActivity() {
                             }
                             if (!userSettingsVisible) {
                                 FloatingPillNavBar(
-                                    currentTab = currentTab.coerceIn(0, 1),
-                                    onTabSelected = { currentTab = it },
+                                    currentTab = currentTab.coerceIn(0, 2),
+                                    onTabSelected = { selectTab(it) },
                                     modifier = Modifier.align(Alignment.BottomCenter)
                                 )
                             }
                         }
                     }
 
-                    if (isLoggedIn && showPluginMarket) {
+                    if (isReadyForMain && showPluginMarket) {
                         val pluginRevision by InstalledPlugins.changes.collectAsState()
                         val installedPlugins = remember(pluginRevision) { InstalledPlugins.all }
                         Box(Modifier.matchParentSize().pointerInput(Unit) {
@@ -225,7 +262,7 @@ class MainActivity : ComponentActivity() {
                         titleCenterY = {
                             when {
                                 showPluginMarket -> pluginTitleCenter.value
-                                isLoggedIn -> tabTitleCenters[currentTab.coerceIn(0, 1)]
+                                isReadyForMain -> tabTitleCenters[currentTab.coerceIn(0, 2)]
                                 else -> null
                             }
                         },
@@ -256,9 +293,11 @@ class MainActivity : ComponentActivity() {
                                     onClick = {
                                         showKickedDialog = false
                                         mainViewModel.logout()
+                                        laundryViewModel.onAppLogout()
                                         editingCards = false
                                         showPluginMarket = false
-                                        isLoggedIn = false
+                                        hasQzxyLogin = false
+                                        ujingOnboardingDone = false
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("确定") }
@@ -270,14 +309,16 @@ class MainActivity : ComponentActivity() {
                         ScreenCenteredAlertDialog(
                             onDismissRequest = { showLogoutConfirm = false },
                             title = { Text("确认退出") },
-                            text = { Text("确定退出登录？") },
+                            text = { Text("确定退出登录？（常用洗衣机列表将被保留）") },
                             confirmButton = {
                                 TextButton(onClick = {
                                     showLogoutConfirm = false
                                     mainViewModel.logout()
+                                    laundryViewModel.onAppLogout()
                                     editingCards = false
                                     showPluginMarket = false
-                                    isLoggedIn = false
+                                    hasQzxyLogin = false
+                                    ujingOnboardingDone = false
                                     userSettingsVisible = false
                                 }) {
                                     Text("退出", color = MaterialTheme.colorScheme.error)
@@ -303,7 +344,7 @@ class MainActivity : ComponentActivity() {
         if (this == null) return null
         val tab = getIntExtra(EXTRA_TAB, -1)
         if (tab < 0) return null
-        return NavRequest(tab = tab.coerceIn(0, 1))
+        return NavRequest(tab = tab.coerceIn(0, 2))
     }
 
     private fun updateStatusBarColor(themeMode: ThemeMode) {

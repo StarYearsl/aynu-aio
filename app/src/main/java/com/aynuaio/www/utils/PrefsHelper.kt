@@ -128,6 +128,38 @@ object PrefsHelper {
             .putString("accountId", aid).putString("projectId", pid)
             .putString("telephone", phone).putString("userName", name ?: "").apply()
     }
+    // ── U净洗衣会话（加密存储）与常用洗衣机 ──
+    var ujingToken: String get() = prefs.getString("ujingToken", "") ?: ""
+        set(v) = prefs.edit().putString("ujingToken", v).apply()
+    var ujingMobile: String get() = prefs.getString("ujingMobile", "") ?: ""
+        set(v) = prefs.edit().putString("ujingMobile", v).apply()
+    var ujingTokenSavedAt: Long get() = prefs.getLong("ujingTokenSavedAt", 0L)
+        set(v) = prefs.edit().putLong("ujingTokenSavedAt", v).apply()
+    var ujingOnboardingSkipped: Boolean get() = prefs.getBoolean("ujingOnboardingSkipped", false)
+        set(v) = prefs.edit().putBoolean("ujingOnboardingSkipped", v).apply()
+    /** 常用洗衣机 JSON 列表：退出登录时保留，避免用户丢失收藏的机器。 */
+    var ujingSavedDevicesJson: String get() = prefs.getString("ujingSavedDevicesJson", "") ?: ""
+        set(v) = prefs.edit().putString("ujingSavedDevicesJson", v).apply()
+
+    fun saveUjingSession(mobile: String, token: String, savedAt: Long = System.currentTimeMillis()) {
+        prefs.edit()
+            .putString("ujingMobile", mobile)
+            .putString("ujingToken", token)
+            .putLong("ujingTokenSavedAt", savedAt)
+            .apply()
+    }
+
+    fun clearUjingSession() {
+        try {
+            prefs.edit()
+                .remove("ujingToken")
+                .remove("ujingMobile")
+                .remove("ujingTokenSavedAt")
+                .apply()
+        } catch (_: Exception) {
+        }
+    }
+
     fun clear() {
         com.aynuaio.www.api.NetworkModule.updateAuth("", "", "", "", "")
         com.aynuaio.www.data.ProjectAuthRepository.clear()
@@ -138,6 +170,10 @@ object PrefsHelper {
                 .remove("projectRoutingJson")
                 .remove("userStudentId")
                 .remove("walletBalance")
+                .remove("ujingToken")
+                .remove("ujingMobile")
+                .remove("ujingTokenSavedAt")
+                .remove("ujingOnboardingSkipped")
             prefs.all.keys
                 .filter { it.startsWith("billCache_") }
                 .forEach { editor.remove(it) }

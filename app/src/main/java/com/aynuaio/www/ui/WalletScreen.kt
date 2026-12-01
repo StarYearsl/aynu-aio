@@ -92,7 +92,7 @@ fun WalletScreen(viewModel: MainViewModel) {
                 contentAlignment = Alignment.CenterStart
             ) {
                 Text(
-                    "趣智校园余额",
+                    "洗澡",
                     modifier = Modifier.reportToastPageTitleCenter(),
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
