@@ -19,8 +19,6 @@ import com.aynuaio.www.api.requestDeductSafe
 import com.aynuaio.www.api.setUseCodeSafe
 import com.aynuaio.www.api.updateUseCodeStatusSafe
 import com.aynuaio.www.data.BillHistoryCache
-import com.aynuaio.www.data.InstalledPlugins
-import com.aynuaio.www.data.PluginManifest
 import com.aynuaio.www.data.ProjectAuthRepository
 import com.aynuaio.www.data.UseCodePolicy
 import com.aynuaio.www.model.AccountInfo
@@ -149,25 +147,6 @@ class MainViewModel : ViewModel() {
         unpaidSeq++
         PrefsHelper.clear()
     }
-
-    // ── 插件顺序与安装 ──
-
-    private var pluginOrder by mutableStateOf(PrefsHelper.installedPluginOrder.split(','))
-
-    internal fun orderedPlugins(plugins: List<PluginManifest>): List<PluginManifest> =
-        restorePluginOrder(plugins, pluginOrder)
-
-    internal fun moveInstalledPlugin(id: String, targetIndex: Int) {
-        val current = orderedPlugins(InstalledPlugins.all).map { it.id }
-        val updated = movePlugin(current, id, targetIndex)
-        if (updated == current) return
-        pluginOrder = updated
-        PrefsHelper.installedPluginOrder = updated.joinToString(",")
-    }
-
-    internal fun installPlugin(manifest: PluginManifest): Boolean = InstalledPlugins.install(manifest)
-
-    internal fun uninstallPlugin(id: String): Boolean = InstalledPlugins.uninstall(id)
 
     // ── 挤号 ──
 
@@ -537,9 +516,10 @@ class MainViewModel : ViewModel() {
         }
     }
 
-    /** 刷新趣智校园钱包余额、账单与未支付列表。 */
+    /** 刷新趣智校园钱包余额、使用码、账单与未支付列表。 */
     fun pullRefresh() {
         refreshWallet()
+        loadUseCode()
         loadBills()
         loadUnpaidBills()
     }

@@ -9,14 +9,12 @@ internal object UserCardLayoutPolicy {
 
     val profileDefaults = listOf(
         UserCardType.ACCOUNT,
-        UserCardType.USE_CODE
+        UserCardType.UJING_ACCOUNT
     )
 
     val settingsDefaults = listOf(
         UserCardType.FEATURE_MANAGEMENT,
-        UserCardType.PLUGIN_MANAGEMENT,
         UserCardType.LOG,
-        UserCardType.ABOUT,
         UserCardType.UPDATE
     )
 

@@ -6,7 +6,6 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.google.gson.Gson
 import com.aynuaio.www.data.BillHistoryCache
-import com.aynuaio.www.data.PluginRepository
 import com.aynuaio.www.data.UseCodeQuota
 import com.aynuaio.www.model.BillItem
 import org.json.JSONObject
@@ -30,10 +29,7 @@ object PrefsHelper {
     /** 是否已经 init 过。 */
     val isInitialized: Boolean get() = ::prefs.isInitialized
 
-    internal val storageIdentity: Any? get() = if (isInitialized) prefs else null
-
     fun init(context: Context) {
-        PluginRepository.initialize(context)
         val encrypted = try {
             val masterKey = MasterKey.Builder(context)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
@@ -181,17 +177,6 @@ object PrefsHelper {
         } catch (_: Exception) {
             // 兜底：即使加密存储清理异常也不崩溃，登录态由内存态管理
         }
-    }
-
-    internal var installedPluginOrder: String
-        get() = prefs.getString("installedPluginOrder", "").orEmpty()
-        set(value) = prefs.edit().putString("installedPluginOrder", value).apply()
-
-    // An absent preference uses the bundled version. An empty value remembers deletion.
-    internal fun featurePluginManifest(id: String): String? = prefs.getString("featurePlugin.$id", null)
-
-    internal fun setFeaturePluginManifest(id: String, manifest: String) {
-        prefs.edit().putString("featurePlugin.$id", manifest).apply()
     }
 
     // ── 「我的」页面卡片顺序 / 已隐藏卡片（逗号分隔的枚举名） ──
