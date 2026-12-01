@@ -1,6 +1,8 @@
 package com.aynuaio.www.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,8 +44,6 @@ import com.aynuaio.www.model.UjingDeviceTypes
 import com.aynuaio.www.model.UjingOrderBrief
 import com.aynuaio.www.model.UjingOrderStatus
 import com.aynuaio.www.ui.theme.AppColors
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -88,21 +88,23 @@ fun LaundryScreen(
         }
     }
 
-    val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
-        val content = result.contents?.trim()
+    val scanLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val data = result.data ?: return@rememberLauncherForActivityResult
+        if (data.getBooleanExtra(QrScannerActivity.EXTRA_OPEN_MANUAL_INPUT, false)) {
+            showManualInput = true
+            return@rememberLauncherForActivityResult
+        }
+        val content = data.getStringExtra(QrScannerActivity.EXTRA_QR_CONTENT)?.trim()
         if (!content.isNullOrEmpty()) {
             viewModel.handleScannedQr(content, onToast)
         }
     }
 
     fun launchQrScanner() {
-        val options = ScanOptions().apply {
-            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            setPrompt("将 U净洗衣机机身上的二维码对准取景框")
-            setBeepEnabled(false)
-            setOrientationLocked(true)
-        }
-        scanLauncher.launch(options)
+        scanLauncher.launch(Intent(context, QrScannerActivity::class.java))
     }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
@@ -314,21 +316,13 @@ fun LaundryScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "我的订单",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AppColors.TextPrimary
-                    )
-                    val subtitle = when {
-                        viewModel.isLoadingOrders -> "正在实时查询进行中的订单…"
-                        !viewModel.ordersQueried -> "打开应用默认不更新，点击右侧手动查询"
-                        viewModel.ordersFetchedAt != null -> "最近查询 ${formatTimeHms(viewModel.ordersFetchedAt!!)}"
-                        else -> "点击右侧按钮实时查询"
-                    }
-                    Text(subtitle, fontSize = 12.sp, color = AppColors.TextSecondary)
-                }
+                Text(
+                    "我的订单",
+                    modifier = Modifier.weight(1f),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.TextPrimary
+                )
                 AccentCapsuleButton(
                     label = if (viewModel.ordersQueried) "刷新" else "查询",
                     icon = {
@@ -375,7 +369,7 @@ fun LaundryScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "为避免打开应用时频繁请求，请手动点击查询最新订单进度",
+                                "请手动点击查询最新订单进度",
                                 fontSize = 12.sp,
                                 color = AppColors.TextSecondary,
                                 textAlign = TextAlign.Center

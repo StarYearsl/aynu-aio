@@ -66,20 +66,15 @@ import com.aynuaio.www.BuildConfig
 import com.aynuaio.www.R
 import com.aynuaio.www.utils.MD5Utils
 import com.aynuaio.www.api.GithubApi
-import com.aynuaio.www.api.GithubAsset
 import com.aynuaio.www.api.GithubRelease
-import com.aynuaio.www.api.GithubRepoInfo
 import com.aynuaio.www.api.NetworkModule
 import com.aynuaio.www.api.ProjectAuthContext
 import com.aynuaio.www.data.AuthRepository
-import com.aynuaio.www.data.InstalledPlugins
 import com.aynuaio.www.data.UserReleaseNote
 import com.aynuaio.www.data.UserReleaseNotesRepository
 import com.aynuaio.www.api.forgetPasswordSafe
 import com.aynuaio.www.api.updatePasswordSafe
 import com.aynuaio.www.api.updatePhoneSafe
-import com.aynuaio.www.api.updateUseCodeStatusSafe
-import com.aynuaio.www.model.UseCodeData
 import com.aynuaio.www.ui.theme.AppColors
 import com.aynuaio.www.ui.theme.LocalThemeMode
 import com.aynuaio.www.ui.theme.LocalThemeReveal
@@ -97,15 +92,12 @@ import kotlinx.coroutines.launch
 
 /** 「我的」页面中可编辑的卡片类型（声明顺序即默认顺序） */
 enum class UserCardType(val title: String) {
-    ACCOUNT("账号信息"),
-    USE_CODE("使用码"),
+    ACCOUNT("趣智校园账号"),
+    UJING_ACCOUNT("U净账号"),
     TREND("消费趋势"),
     UPDATE("软件更新"),
-    ABOUT("关于项目"),
     LOG("运行日志"),
-    FEATURE_MANAGEMENT("开关管理"),
-    /** 插件管理入口。 */
-    PLUGIN_MANAGEMENT("插件管理")
+    FEATURE_MANAGEMENT("开关管理")
 }
 
 private fun loadHiddenCards(value: String): Set<String> =
@@ -114,8 +106,6 @@ private fun loadHiddenCards(value: String): Set<String> =
 private object UserPageCache {
     var releasesFetched: Boolean = false
     var releases: List<GithubRelease> = emptyList()
-    var repoInfoFetched: Boolean = false
-    var repoInfo: GithubRepoInfo? = null
 }
 
 @Composable
@@ -126,16 +116,12 @@ fun UserScreen(
     laundryViewModel: LaundryViewModel? = null,
     onSettingsVisibilityChanged: (Boolean) -> Unit = {},
     editMode: Boolean,
-    onEditModeChange: (Boolean) -> Unit,
-    onOpenPluginMarket: () -> Unit
+    onEditModeChange: (Boolean) -> Unit
 ) {
     LaunchedEffect(Unit) {
-        viewModel?.loadUseCode()
         viewModel?.loadAccountInfo()
         laundryViewModel?.syncFromStorage()
     }
-    val useCode = viewModel?.useCodeData
-    val installedPlugins = installedPluginIds()
 
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showLogViewer by remember { mutableStateOf(false) }
@@ -188,12 +174,10 @@ fun UserScreen(
     if (showSettings) {
         SettingsScreen(
             phone = phone,
-            useCode = useCode,
             viewModel = viewModel,
             laundryViewModel = laundryViewModel,
             editMode = editMode,
             onEditModeChange = onEditModeChange,
-            installedPlugins = installedPlugins,
             cardOrder = pages.settings,
             featureOrder = pages.features,
             hiddenCards = settingsHiddenCards,
@@ -210,12 +194,11 @@ fun UserScreen(
             },
             onMoveIntoFeatures = { saveLayout(UserCardLayoutPolicy.moveToFeatures(it, pages)) },
             onMoveOutOfFeatures = { saveLayout(UserCardLayoutPolicy.moveToSettings(it, pages)) },
-            onOpenPluginMarket = onOpenPluginMarket,
             onShowLog = { showLogViewer = true },
             onBack = { showSettings = false },
             onLogout = onLogout
         )
-        if (showLogViewer && InstalledPlugins.RUNTIME_LOG in installedPlugins) LogViewerDialog(onDismiss = { showLogViewer = false })
+        if (showLogViewer) LogViewerDialog(onDismiss = { showLogViewer = false })
         return
     }
 
@@ -255,7 +238,6 @@ fun UserScreen(
         }
         EditableUserCardList(
             editMode = editMode,
-            installedPlugins = installedPlugins,
             order = pages.profile,
             hiddenCards = profileHiddenCards,
             onOrderChange = { saveLayout(pages.copy(profile = it)) },
@@ -271,15 +253,11 @@ fun UserScreen(
                 saveLayout(UserCardLayoutPolicy.moveToSettings(type, pages))
             }
         ) { type ->
-            if (type == UserCardType.PLUGIN_MANAGEMENT) {
-                PluginManagementEntry(onOpenPluginMarket)
-            } else {
-                UserCardContent(type, phone, useCode, viewModel, laundryViewModel, { showLogViewer = true })
-            }
+            UserCardContent(type, phone, viewModel, laundryViewModel, { showLogViewer = true })
         }
         Spacer(Modifier.height(100.dp)) // 底部留出悬浮导航栏空间
     }
-    if (showLogViewer && InstalledPlugins.RUNTIME_LOG in installedPlugins) LogViewerDialog(onDismiss = { showLogViewer = false })
+    if (showLogViewer) LogViewerDialog(onDismiss = { showLogViewer = false })
 }
 
 /**
@@ -332,12 +310,10 @@ private fun PlaintextStorageWarning() {
 @Composable
 private fun SettingsScreen(
     phone: String,
-    useCode: UseCodeData?,
     viewModel: MainViewModel?,
     laundryViewModel: LaundryViewModel?,
     editMode: Boolean,
     onEditModeChange: (Boolean) -> Unit,
-    installedPlugins: Set<String>,
     cardOrder: List<UserCardType>,
     featureOrder: List<UserCardType>,
     hiddenCards: Set<String>,
@@ -347,7 +323,6 @@ private fun SettingsScreen(
     onMoveToProfile: (UserCardType) -> Unit,
     onMoveIntoFeatures: (UserCardType) -> Unit,
     onMoveOutOfFeatures: (UserCardType) -> Unit,
-    onOpenPluginMarket: () -> Unit,
     onShowLog: () -> Unit,
     onBack: () -> Unit,
     onLogout: () -> Unit
@@ -360,7 +335,6 @@ private fun SettingsScreen(
         Spacer(Modifier.height(16.dp))
         EditableUserCardList(
             editMode = editMode,
-            installedPlugins = installedPlugins,
             order = cardOrder,
             hiddenCards = hiddenCards,
             onOrderChange = onCardOrderChange,
@@ -370,9 +344,7 @@ private fun SettingsScreen(
             onMove = onMoveToProfile,
             onMoveIntoFeatures = onMoveIntoFeatures
         ) { type ->
-            if (type == UserCardType.PLUGIN_MANAGEMENT) {
-                PluginManagementEntry(onOpenPluginMarket)
-            } else if (type == UserCardType.FEATURE_MANAGEMENT) {
+            if (type == UserCardType.FEATURE_MANAGEMENT) {
                 BaseCard {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         var expanded by rememberSaveable { mutableStateOf(true) }
@@ -403,7 +375,7 @@ private fun SettingsScreen(
                         }
                         if (expanded || editMode) {
                             Spacer(Modifier.height(8.dp))
-                            if (featureOrder.none { it.isAvailable(installedPlugins) && it.name !in hiddenCards } && !editMode) {
+                            if (featureOrder.none { it.name !in hiddenCards } && !editMode) {
                                 Text(
                                     "暂无显示的功能", modifier = Modifier.padding(8.dp),
                                     color = AppColors.TextSecondary, fontSize = 13.sp
@@ -411,7 +383,6 @@ private fun SettingsScreen(
                             }
                             EditableUserCardList(
                                 editMode = editMode,
-                                installedPlugins = installedPlugins,
                                 order = featureOrder,
                                 hiddenCards = hiddenCards,
                                 onOrderChange = onFeatureOrderChange,
@@ -421,13 +392,13 @@ private fun SettingsScreen(
                                 onMove = onMoveOutOfFeatures,
                                 spacing = 8.dp
                             ) { feature ->
-                                UserCardContent(feature, phone, useCode, viewModel, laundryViewModel, onShowLog)
+                                UserCardContent(feature, phone, viewModel, laundryViewModel, onShowLog)
                             }
                         }
                     }
                 }
             } else {
-                UserCardContent(type, phone, useCode, viewModel, laundryViewModel, onShowLog)
+                UserCardContent(type, phone, viewModel, laundryViewModel, onShowLog)
             }
         }
         OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth(),
@@ -461,39 +432,20 @@ internal fun SettingsPageHeader(
 }
 
 @Composable
-private fun PluginManagementEntry(onOpen: () -> Unit) {
-    BaseCard(Modifier.clickable(role = Role.Button, onClick = onOpen)) {
-        Row(
-            Modifier.fillMaxWidth().padding(20.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                "插件管理", modifier = Modifier.weight(1f), fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold, color = AppColors.TextPrimary
-            )
-            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = AppColors.Accent)
-        }
-    }
-}
-
-@Composable
 private fun UserCardContent(
     type: UserCardType,
     phone: String,
-    useCode: UseCodeData?,
     viewModel: MainViewModel?,
     laundryViewModel: LaundryViewModel?,
     onShowLog: () -> Unit
 ) {
     when (type) {
-        UserCardType.ACCOUNT -> AccountCard(phone, viewModel, laundryViewModel)
-        UserCardType.USE_CODE -> UseCodeCard(useCode, viewModel)
+        UserCardType.ACCOUNT -> AccountCard(phone, viewModel)
+        UserCardType.UJING_ACCOUNT -> UjingAccountCard(phone, viewModel, laundryViewModel)
         UserCardType.TREND -> TrendToggleCard()
         UserCardType.LOG -> LogCard(onShowLog)
-        UserCardType.ABOUT -> AboutCard()
         UserCardType.UPDATE -> UpdateCard()
         UserCardType.FEATURE_MANAGEMENT -> Unit
-        UserCardType.PLUGIN_MANAGEMENT -> Unit
     }
 }
 
@@ -510,19 +462,9 @@ internal fun BaseCard(modifier: Modifier = Modifier, content: @Composable Column
     )
 }
 
-private fun UserCardType.isAvailable(installedPlugins: Set<String>): Boolean {
-    val plugin = when (this) {
-        UserCardType.TREND -> InstalledPlugins.CONSUMPTION_TREND
-        UserCardType.LOG -> InstalledPlugins.RUNTIME_LOG
-        else -> return true
-    }
-    return plugin in installedPlugins
-}
-
 @Composable
 private fun EditableUserCardList(
     editMode: Boolean,
-    installedPlugins: Set<String>,
     order: List<UserCardType>,
     hiddenCards: Set<String>,
     onOrderChange: (List<UserCardType>) -> Unit,
@@ -535,9 +477,7 @@ private fun EditableUserCardList(
     afterItem: @Composable (UserCardType) -> Unit = {},
     content: @Composable (UserCardType) -> Unit
 ) {
-    val visibleCards = order.filter {
-        it.isAvailable(installedPlugins) && (editMode || it.name !in hiddenCards)
-    }
+    val visibleCards = order.filter { editMode || it.name !in hiddenCards }
     visibleCards.forEachIndexed { index, type ->
         key(type) {
             val above = visibleCards.getOrNull(index - 1)
@@ -638,12 +578,10 @@ private fun EditableCardSlot(
 @Composable
 private fun AccountCard(
     phone: String,
-    viewModel: MainViewModel?,
-    laundryViewModel: LaundryViewModel? = null
+    viewModel: MainViewModel?
 ) {
     var showChangePhone by remember { mutableStateOf(false) }
     var showChangePassword by remember { mutableStateOf(false) }
-    var showUjingLogin by remember { mutableStateOf(false) }
     var manageExpanded by remember { mutableStateOf(false) }
 
     // ViewModel 的 State 优先（能触发重组），没有就退回 Prefs 里的持久化值
@@ -654,18 +592,16 @@ private fun AccountCard(
         ?: PrefsHelper.userStudentId.takeIf { it.isNotEmpty() }
     // 学校名走 /project/info/triple 自动填，不再让用户手输——服务端本来就有
     val school = viewModel?.schoolName?.takeIf { it.isNotEmpty() } ?: PrefsHelper.schoolName
-    val ujingLoggedIn = laundryViewModel?.ujingLoggedIn == true
-    val ujingMobile = laundryViewModel?.ujingMobile.orEmpty()
-    val ujingDisplay = if (ujingLoggedIn && ujingMobile.length == 11) {
-        "${ujingMobile.take(3)}****${ujingMobile.takeLast(4)}"
-    } else if (ujingLoggedIn) {
-        "已登录"
-    } else {
-        "未登录"
-    }
 
     BaseCard {
         Column(Modifier.padding(20.dp)) {
+            Text(
+                "趣智校园账号",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.TextPrimary
+            )
+            Spacer(Modifier.height(12.dp))
             // 首次没有缓存时保留四行，避免先只显示账户、随后突然撑高卡片。
             if (viewModel?.accountInfoLoaded == false) {
                 listOf("姓名", "账户", "学校", "学号").forEachIndexed { index, label ->
@@ -686,16 +622,12 @@ private fun AccountCard(
                     InfoRow("学号", studentId)
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            InfoRow("U净洗衣", ujingDisplay)
             viewModel?.accountInfoError?.let { message ->
                 TextButton(onClick = { viewModel.loadAccountInfo() }) {
                     Text(message, fontSize = 12.sp, color = AppColors.Accent)
                 }
             }
 
-            // 账号管理默认收起。这两件事一年用不上一次，铺在卡片里纯占地方；
-            // 但换手机号/改密码/绑定U净又是必须有的出口，所以做成可展开而不是直接删掉。
             Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = AppColors.Border)
             CollapsibleHeader("账号管理", manageExpanded) { manageExpanded = !manageExpanded }
@@ -710,13 +642,6 @@ private fun AccountCard(
                     TextButton(onClick = { showChangePassword = true }) {
                         Text("修改密码", fontSize = 13.sp, color = AppColors.Accent)
                     }
-                    TextButton(onClick = { showUjingLogin = true }) {
-                        Text(
-                            if (ujingLoggedIn) "切换U净" else "登录U净",
-                            fontSize = 13.sp,
-                            color = AppColors.Accent
-                        )
-                    }
                 }
             }
         }
@@ -728,6 +653,51 @@ private fun AccountCard(
     if (showChangePassword) {
         ChangePasswordDialog(viewModel) { showChangePassword = false }
     }
+}
+
+@Composable
+private fun UjingAccountCard(
+    phone: String,
+    viewModel: MainViewModel?,
+    laundryViewModel: LaundryViewModel?
+) {
+    var showUjingLogin by remember { mutableStateOf(false) }
+    val ujingLoggedIn = laundryViewModel?.ujingLoggedIn == true
+    val ujingMobile = laundryViewModel?.ujingMobile.orEmpty()
+    val ujingDisplay = if (ujingLoggedIn && ujingMobile.length == 11) {
+        "${ujingMobile.take(3)}****${ujingMobile.takeLast(4)}"
+    } else if (ujingLoggedIn) {
+        "已登录"
+    } else {
+        "未登录"
+    }
+
+    BaseCard {
+        Column(Modifier.padding(20.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "U净账号",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.TextPrimary
+                )
+                TextButton(onClick = { showUjingLogin = true }) {
+                    Text(
+                        if (ujingLoggedIn) "切换U净" else "登录U净",
+                        fontSize = 13.sp,
+                        color = AppColors.Accent
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            InfoRow("账户", ujingDisplay)
+        }
+    }
+
     if (showUjingLogin) {
         UjingLoginDialog(
             initialPhone = ujingMobile.ifBlank { phone },
@@ -1112,57 +1082,6 @@ private fun ReleaseRow(
                 modifier = Modifier.padding(bottom = 6.dp)
             )
         }
-    }
-}
-
-// ── 关于项目 ──
-@Composable
-private fun AboutCard() {
-    val context = LocalContext.current
-    var repo by remember { mutableStateOf(UserPageCache.repoInfo) }
-
-    LaunchedEffect(Unit) {
-        if (!UserPageCache.repoInfoFetched) {
-            val r = GithubApi.fetchRepoInfo()
-            UserPageCache.repoInfo = r
-            UserPageCache.repoInfoFetched = true
-            repo = r
-        }
-    }
-
-    BaseCard {
-        Column(Modifier.padding(20.dp)) {
-            Text("关于项目", fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                color = AppColors.TextPrimary)
-            Spacer(Modifier.height(10.dp))
-
-            Text("安师大杂烩", color = AppColors.TextSecondary, fontSize = 13.sp)
-
-            Spacer(Modifier.height(6.dp))
-            val stars = repo?.stars
-            Text(
-                "项目名：aynu-aio" + (stars?.let { " · ⭐ $it" } ?: ""),
-                color = AppColors.TextSecondary, fontSize = 13.sp
-            )
-
-            Spacer(Modifier.height(14.dp))
-            Button(
-                onClick = { openUrl(context, repo?.htmlUrl ?: GithubApi.REPO_URL) },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent)
-            ) { Text("访问 GitHub 仓库") }
-        }
-    }
-}
-
-/** 打开外部链接（失败静默，不影响使用） */
-private fun openUrl(context: android.content.Context, url: String) {
-    runCatching {
-        context.startActivity(
-            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
     }
 }
 
