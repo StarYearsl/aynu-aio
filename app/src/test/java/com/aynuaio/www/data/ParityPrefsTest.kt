@@ -2,15 +2,15 @@ package com.aynuaio.www.data
 
 import android.content.SharedPreferences
 import com.aynuaio.www.utils.PrefsHelper
-import java.io.File
 import java.lang.reflect.Proxy
 import java.time.LocalDate
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
-import org.junit.Assert.*
 
-/** 运行真实 PrefsHelper，验证额度/消费和插件持久化。 */
+/** 运行真实 PrefsHelper，验证使用码额度持久化。 */
 class ParityPrefsTest {
     private val values = mutableMapOf<String, Any?>()
     private val field = PrefsHelper.javaClass.getDeclaredField("prefs").apply { isAccessible = true }
@@ -42,43 +42,6 @@ class ParityPrefsTest {
     }
 
     @After fun tearDown() { field.set(PrefsHelper, previous) }
-
-    @Test fun `runtime log availability cache follows plugin install and removal`() {
-        val catalog = PluginRepository.parseCatalog(File("src/main/assets/linyu_bundled_plugins.json").readBytes())
-        val catalogField = PluginRepository.javaClass.getDeclaredField("bundledCatalog").apply { isAccessible = true }
-        val previousCatalog = catalogField.get(PluginRepository)
-        catalogField.set(PluginRepository, catalog)
-        try {
-            val runtimeLog = catalog.single { it.manifest.id == InstalledPlugins.RUNTIME_LOG }.manifest
-            assertTrue(InstalledPlugins.canRecordRuntimeLogs())
-            assertTrue(InstalledPlugins.uninstall(runtimeLog.id))
-            assertFalse(InstalledPlugins.canRecordRuntimeLogs())
-            assertTrue(InstalledPlugins.install(runtimeLog))
-            assertTrue(InstalledPlugins.canRecordRuntimeLogs())
-        } finally {
-            catalogField.set(PluginRepository, previousCatalog)
-        }
-    }
-
-    @Test fun `bundled plugin can stay removed and reinstall from its local manifest`() {
-        val catalog = PluginRepository.parseCatalog(File("src/main/assets/linyu_bundled_plugins.json").readBytes())
-        val catalogField = PluginRepository.javaClass.getDeclaredField("bundledCatalog").apply { isAccessible = true }
-        val previousCatalog = catalogField.get(PluginRepository)
-        catalogField.set(PluginRepository, catalog)
-        try {
-            val trend = catalog.single { it.manifest.id == InstalledPlugins.CONSUMPTION_TREND }.manifest
-            assertEquals(2, InstalledPlugins.all.size)
-            assertTrue(InstalledPlugins.uninstall(trend.id))
-            assertFalse(InstalledPlugins.isInstalled(trend.id))
-            PrefsHelper.clear()
-            assertFalse(InstalledPlugins.isInstalled(trend.id))
-            assertTrue(InstalledPlugins.install(trend))
-            assertTrue(InstalledPlugins.isInstalled(trend.id))
-            assertFalse(InstalledPlugins.install(trend))
-        } finally {
-            catalogField.set(PluginRepository, previousCatalog)
-        }
-    }
 
     @Test fun `quota is isolated by account and project and survives same account relogin`() {
         PrefsHelper.accountId = "account-a"

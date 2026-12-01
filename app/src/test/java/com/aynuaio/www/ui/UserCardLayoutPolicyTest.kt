@@ -6,9 +6,9 @@ import org.junit.Test
 
 class UserCardLayoutPolicyTest {
     @Test
-    fun `profile page has two default cards`() {
+    fun `profile page has two default account cards`() {
         assertEquals(
-            listOf(UserCardType.ACCOUNT, UserCardType.USE_CODE),
+            listOf(UserCardType.ACCOUNT, UserCardType.UJING_ACCOUNT),
             UserCardLayoutPolicy.profileDefaults
         )
     }
@@ -16,13 +16,18 @@ class UserCardLayoutPolicyTest {
     @Test
     fun `new layouts group switches and keep action cards outside`() {
         val result = UserCardLayoutPolicy.restorePages("", "", "", null)
-        assertEquals(listOf(
-            UserCardType.FEATURE_MANAGEMENT, UserCardType.PLUGIN_MANAGEMENT,
-            UserCardType.LOG, UserCardType.ABOUT, UserCardType.UPDATE
-        ), result.settings)
-        assertEquals(listOf(
-            UserCardType.TREND
-        ), result.features)
+        assertEquals(
+            listOf(
+                UserCardType.FEATURE_MANAGEMENT,
+                UserCardType.LOG,
+                UserCardType.UPDATE
+            ),
+            result.settings
+        )
+        assertEquals(
+            listOf(UserCardType.TREND),
+            result.features
+        )
     }
 
     @Test
@@ -30,7 +35,7 @@ class UserCardLayoutPolicyTest {
         val defaults = UserCardLayoutPolicy.restorePages("", "", "", null)
         val result = UserCardLayoutPolicy.moveToSettings(UserCardType.ACCOUNT, defaults)
 
-        assertEquals(listOf(UserCardType.USE_CODE), result.profile)
+        assertEquals(listOf(UserCardType.UJING_ACCOUNT), result.profile)
         assertEquals(UserCardLayoutPolicy.settingsDefaults + UserCardType.ACCOUNT, result.settings)
         assertEquals(defaults.features, result.features)
     }
@@ -48,24 +53,28 @@ class UserCardLayoutPolicyTest {
     }
 
     @Test
-    fun `old layout keeps profile overrides and settings position while grouping settings features`() {
+    fun `old layout ignores removed cards while preserving overrides and grouping features`() {
         val result = UserCardLayoutPolicy.restorePages(
-            profileSaved = "USE_CODE,LOG",
-            settingsSaved = "ABOUT,NOTIFY,TREND,UPDATE,ACCOUNT",
+            profileSaved = "USE_CODE,LOG,UJING_ACCOUNT",
+            settingsSaved = "ABOUT,NOTIFY,TREND,UPDATE,ACCOUNT,PLUGIN_MANAGEMENT",
             legacySaved = "",
             featureSaved = null
         )
 
-        assertEquals(listOf(UserCardType.USE_CODE, UserCardType.LOG), result.profile)
-        assertEquals(listOf(
-            UserCardType.ABOUT, UserCardType.FEATURE_MANAGEMENT,
-            UserCardType.UPDATE, UserCardType.ACCOUNT, UserCardType.PLUGIN_MANAGEMENT
-        ), result.settings)
+        assertEquals(listOf(UserCardType.LOG, UserCardType.UJING_ACCOUNT), result.profile)
+        assertEquals(
+            listOf(
+                UserCardType.FEATURE_MANAGEMENT,
+                UserCardType.UPDATE,
+                UserCardType.ACCOUNT
+            ),
+            result.settings
+        )
         assertEquals(UserCardLayoutPolicy.featureDefaults, result.features)
     }
 
     @Test
-    fun `legacy single page order is partitioned while preserving relative order`() {
+    fun `legacy single page order is partitioned while ignoring removed cards`() {
         val result = UserCardLayoutPolicy.restorePages(
             profileSaved = "",
             settingsSaved = "",
@@ -74,12 +83,15 @@ class UserCardLayoutPolicyTest {
         )
 
         assertEquals(
-            listOf(UserCardType.ACCOUNT, UserCardType.USE_CODE),
+            listOf(UserCardType.ACCOUNT, UserCardType.UJING_ACCOUNT),
             result.profile
         )
         assertEquals(
-            listOf(UserCardType.LOG, UserCardType.FEATURE_MANAGEMENT,
-                UserCardType.UPDATE, UserCardType.ABOUT, UserCardType.PLUGIN_MANAGEMENT),
+            listOf(
+                UserCardType.LOG,
+                UserCardType.FEATURE_MANAGEMENT,
+                UserCardType.UPDATE
+            ),
             result.settings
         )
         assertEquals(UserCardLayoutPolicy.featureDefaults, result.features)
@@ -88,14 +100,17 @@ class UserCardLayoutPolicyTest {
     @Test
     fun `saved feature order extracts old action cards directly below the switch group`() {
         val result = UserCardLayoutPolicy.restorePages(
-            profileSaved = "ACCOUNT,USE_CODE",
+            profileSaved = "ACCOUNT,UJING_ACCOUNT",
             settingsSaved = "ABOUT,FEATURE_MANAGEMENT,UPDATE",
             legacySaved = "",
             featureSaved = "TREND,LOG,NOTIFY"
         )
         assertEquals(
-            listOf(UserCardType.ABOUT, UserCardType.FEATURE_MANAGEMENT, UserCardType.LOG,
-                UserCardType.UPDATE, UserCardType.PLUGIN_MANAGEMENT),
+            listOf(
+                UserCardType.FEATURE_MANAGEMENT,
+                UserCardType.LOG,
+                UserCardType.UPDATE
+            ),
             result.settings
         )
         assertEquals(listOf(UserCardType.TREND), result.features)
@@ -121,9 +136,9 @@ class UserCardLayoutPolicyTest {
 
     @Test
     fun `swapCards swaps two cards in place`() {
-        val original = listOf(UserCardType.USE_CODE, UserCardType.LOG, UserCardType.ACCOUNT)
-        val edited = UserCardLayoutPolicy.swapCards(original, UserCardType.ACCOUNT, UserCardType.USE_CODE)
-        assertEquals(listOf(UserCardType.ACCOUNT, UserCardType.LOG, UserCardType.USE_CODE), edited)
+        val original = listOf(UserCardType.UJING_ACCOUNT, UserCardType.LOG, UserCardType.ACCOUNT)
+        val edited = UserCardLayoutPolicy.swapCards(original, UserCardType.ACCOUNT, UserCardType.UJING_ACCOUNT)
+        assertEquals(listOf(UserCardType.ACCOUNT, UserCardType.LOG, UserCardType.UJING_ACCOUNT), edited)
     }
 
     private fun reload(pages: UserCardLayoutPolicy.CardPages) = UserCardLayoutPolicy.restorePages(

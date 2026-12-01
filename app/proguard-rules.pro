@@ -1,24 +1,9 @@
 # Add project specific ProGuard rules here.
 # You can control the set of applied configuration files using the
 # proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
-
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
-
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Pack obfuscated classes into a single package to shrink DEX string pools
+-repackageclasses
 
 # ── Retrofit ──
 -keepattributes Signature, InnerClasses, EnclosingMethod
@@ -38,21 +23,15 @@
 -dontwarn retrofit2.KotlinExtensions
 -dontwarn retrofit2.KotlinExtensions$*
 
-# ── Gson ──
--keepattributes Signature, InnerClasses, EnclosingMethod
--keepattributes RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
--keepattributes *Annotation*
+# ── Gson (targeted model & TypeToken rules only) ──
+-keepattributes Signature, Exceptions, *Annotation*
 -dontwarn sun.misc.**
--keepclassmembers class com.aynuaio.www.model.** { <fields>; }
 -keep class com.aynuaio.www.model.** { *; }
--keep class com.aynuaio.www.api.** { *; }
--keep class com.google.gson.** { *; }
+-keep class com.aynuaio.www.data.UseCodeQuota { *; }
+-keep class com.aynuaio.www.data.ProjectAccountsSnapshot { *; }
 -keep class com.google.gson.reflect.TypeToken { *; }
 -keep class * extends com.google.gson.reflect.TypeToken
 -keepclasseswithmembers class * { @com.google.gson.annotations.SerializedName <fields>; }
-
-# ── Keep entire app package (Gson generics break under R8) ──
--keep class com.aynuaio.www.** { *; }
 
 # ── Kotlin Metadata (required for suspend function return types) ──
 -keep class kotlin.Metadata { *; }
@@ -60,23 +39,19 @@
     <fields>;
 }
 
-# ── Force keep generic signatures for Gson type resolution ──
--keepattributes Signature, Exceptions, *Annotation*
--keep class com.aynuaio.www.model.BaseResponse { *; }
--keep class com.aynuaio.www.model.BaseResponse$* { *; }
-
 # ── OkHttp / Okio ──
 -dontwarn okhttp3.**
 -dontwarn okio.**
 
-# ── Compose ──
+# ── Compose (relies on official consumer rules; do NOT keep entire package) ──
 -dontwarn androidx.compose.**
--keep class androidx.compose.** { *; }
 
-# ── Jetpack Security (EncryptedSharedPreferences) ──
--keep class androidx.security.** { *; }
+# ── Jetpack Security (relies on official consumer rules) ──
 -dontwarn androidx.security.**
+-dontwarn com.google.errorprone.annotations.**
 
-# ── ZXing Embedded (QR Scanner) ──
--keep class com.journeyapps.** { *; }
+# ── ZXing Embedded (QR Scanner: keep camera preview & decoder view) ──
+-keep class com.journeyapps.barcodescanner.CameraPreview { *; }
+-keep class com.journeyapps.barcodescanner.BarcodeView { *; }
+-keep class com.journeyapps.barcodescanner.camera.** { *; }
 -dontwarn com.google.zxing.**

@@ -25,8 +25,8 @@ android {
         applicationId = "com.aynuaio.www"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -36,10 +36,32 @@ android {
         ndk {
             abiFilters += "arm64-v8a"
         }
+    }
 
-        // 界面只有中文。不限定的话 androidx / material 自带的几十种语言翻译
-        // 全都会进 resources.arsc
-        resourceConfigurations += listOf("zh", "en")
+    androidResources {
+        // 界面只有中文，只保留中文语言资源（默认 values 始终保留）
+        localeFilters += listOf("zh")
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
+    packaging {
+        resources {
+            excludes += listOf(
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/{AL2.0,LGPL2.1}",
+                "META-INF/*.kotlin_module",
+                "META-INF/*.version",
+                "META-INF/androidx/**",
+                "kotlin/**",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json"
+            )
+        }
     }
 
     val releaseSigningConfig = if (releaseSigningReady) {
@@ -58,6 +80,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            vcsInfo.include = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -80,8 +103,6 @@ android {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.appcompat)
-    implementation(libs.material)
 
     // Compose
     implementation(platform(libs.androidx.compose.bom))
