@@ -10,6 +10,8 @@
 
 安师大杂烩（`aynu-aio`）是一款基于 Jetpack Compose 构建的 Android 客户端，聚焦校园账单查询、趣智校园余额查看与消费趋势分析，提供简洁流畅的使用体验。
 
+> 本项目基于开源项目 [yehu-imei/linyu](https://github.com/yehu-imei/linyu) 二次开发并定制，特此鸣谢原项目作者与贡献者。
+
 ## ✨ 主要功能
 
 ### 💰 账单与余额（首页）
