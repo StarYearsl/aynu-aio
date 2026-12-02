@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,9 +94,13 @@ fun LoginScreen(
         if (initialStep == LoginStep.UJING) {
             viewModel.startUjingStep(initialUjingPhone)
         } else {
-            viewModel.restorePasswordLogin()
+            viewModel.prepareQzxyStep()
         }
         animated = true
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { viewModel.clearTransientResults() }
     }
 
     LaunchedEffect(viewModel.loginResult) {
@@ -105,12 +110,14 @@ fun LoginScreen(
             if (!viewModel.isSmsMode) autofillManager?.commit()
             else autofillManager?.cancel()
             val loggedPhone = viewModel.phone
-            onQzxyLoginSuccess(loggedPhone)
-            if (UjingRepository.hasValidSession()) {
+            val skipUjingStep = UjingRepository.hasValidSession() || PrefsHelper.ujingOnboardingSkipped
+            if (skipUjingStep) {
                 viewModel.resetResult()
+                onQzxyLoginSuccess(loggedPhone)
                 onAllDone()
             } else {
                 viewModel.startUjingStep(loggedPhone)
+                onQzxyLoginSuccess(loggedPhone)
             }
         } else if (!viewModel.isSmsMode) {
             autofillManager?.cancel()

@@ -98,10 +98,11 @@ object AppLogger {
         // `userId` / `accountId` 是账号标识，登录响应体会原样进日志，必须遮。
         val sensitiveKeys =
             "password|loginCode|secret|telPhone|telephone|mobile|smsCode|captcha|token|useCode|userId|accountId" +
+                "|idCardNumber|idCard|studentId|userName|realName|studentName|(?<![A-Za-z])name" +
                 "|signature|(?<![A-Za-z])sign|authorization|orderInfo|payInfo|(?<![A-Za-z])code"
-        r = r.replace(Regex("(?i)Bearer\\s+[A-Za-z0-9._-]+")) { "Bearer ***" }
-        // JSON 引号包裹值可能内含 & / = / 空格（如 orderInfo），需整段脱敏避免后半段泄露
-        r = r.replace(Regex("(?i)($sensitiveKeys)\"\\s*:\\s*\"([^\"]*)\"")) { m ->
+        r = r.replace(Regex("(?i)Bearer\\s+[^\\s\"',}]+")) { "Bearer ***" }
+        // JSON 引号包裹值可能内含转义引号 \" 或 & / = / 空格（如 orderInfo），需整段脱敏避免后半段泄露
+        r = r.replace(Regex("(?i)($sensitiveKeys)\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")) { m ->
             "${m.groupValues[1]}=***"
         }
         // 避免覆盖已脱敏的 "Authorization: Bearer ***" 前缀

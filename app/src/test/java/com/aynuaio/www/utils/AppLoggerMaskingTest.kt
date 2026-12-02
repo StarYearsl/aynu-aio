@@ -128,4 +128,31 @@ class AppLoggerMaskingTest {
         assertFalse(line.contains("s99"))
         assertFalse(line.contains("dXNlcjpwYXNz"))
     }
+
+    @Test
+    fun `real name and student id are masked without breaking storeName or projectName`() {
+        val line = masked(
+            "{\"name\":\"张三\",\"idCardNumber\":\"2023123456\",\"storeName\":\"东区2号楼\",\"projectName\":\"安阳师范学院\",\"workModelName\":\"标准洗\"}"
+        )
+        assertTrue(line.contains("name=***"))
+        assertTrue(line.contains("idCardNumber=***"))
+        assertFalse(line.contains("张三"))
+        assertFalse(line.contains("2023123456"))
+        assertTrue(line.contains("东区2号楼"))
+        assertTrue(line.contains("安阳师范学院"))
+        assertTrue(line.contains("标准洗"))
+    }
+
+    @Test
+    fun `escaped quotes inside json sensitive values and base64 bearer tokens are fully masked`() {
+        val line = masked(
+            "Authorization: Bearer abc+def/ghi=jkl~mno {\"orderInfo\":\"biz_content=\\\"secret_part\\\"&sign=rsa_tail_999\"}"
+        )
+        assertTrue(line.contains("Bearer ***"))
+        assertTrue(line.contains("orderInfo=***"))
+        assertFalse(line.contains("abc+def"))
+        assertFalse(line.contains("jkl~mno"))
+        assertFalse(line.contains("secret_part"))
+        assertFalse(line.contains("rsa_tail_999"))
+    }
 }

@@ -2,9 +2,9 @@ package com.aynuaio.www.api
 
 import com.google.gson.JsonParser
 import com.aynuaio.www.utils.AppLogger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
@@ -40,7 +40,7 @@ object GithubApi {
     private const val BASE = "https://api.github.com"
     private const val REPO = "StarYearsl/aynu-aio"
 
-    private val client = OkHttpClient.Builder()
+    private val client = SharedHttpClient.base.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
@@ -54,13 +54,15 @@ object GithubApi {
 
     private suspend fun getJson(path: String): String? = withContext(Dispatchers.IO) {
         try {
-            client.newCall(request(path)).execute().use { resp ->
+            client.newCall(request(path)).executeCancellable { resp ->
                 if (!resp.isSuccessful) {
                     AppLogger.w("GitHub API ${resp.code} $path")
-                    return@withContext null
+                    return@executeCancellable null
                 }
                 resp.body?.string()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             AppLogger.w("GitHub API 请求失败 $path: ${e.message}")
             null

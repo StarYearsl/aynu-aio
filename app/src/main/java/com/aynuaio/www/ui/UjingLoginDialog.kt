@@ -16,6 +16,7 @@ import com.aynuaio.www.data.UjingRepository
 import com.aynuaio.www.ui.theme.AppColors
 import com.aynuaio.www.utils.PrefsHelper
 import com.aynuaio.www.utils.UserFeedback
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -74,7 +75,7 @@ fun UjingLoginDialog(
                         }
                     },
                     label = { Text("手机号") },
-                    enabled = !isLoggingIn,
+                    enabled = !isLoggingIn && !isSending,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -104,12 +105,17 @@ fun UjingLoginDialog(
                                     return@Button
                                 }
                                 if (isSending || countdown > 0) return@Button
+                                val targetPhone = phone
                                 isSending = true
                                 errorMsg = null
                                 scope.launch {
                                     try {
-                                        withContext(Dispatchers.IO) { UjingApi.sendCaptcha(phone) }
-                                        countdown = 60
+                                        withContext(Dispatchers.IO) { UjingApi.sendCaptcha(targetPhone) }
+                                        if (phone == targetPhone) {
+                                            countdown = 60
+                                        }
+                                    } catch (e: CancellationException) {
+                                        throw e
                                     } catch (e: Exception) {
                                         errorMsg = UserFeedback.message(e.message, "验证码发送失败，请稍后重试")
                                     } finally {
@@ -158,16 +164,21 @@ fun UjingLoginDialog(
                         return@Button
                     }
                     if (isLoggingIn) return@Button
+                    val targetPhone = phone
+                    val targetCaptcha = captcha
                     isLoggingIn = true
                     errorMsg = null
                     scope.launch {
                         try {
-                            val token = withContext(Dispatchers.IO) { UjingApi.login(phone, captcha) }
-                            UjingRepository.saveSession(phone, token)
-                            onLoginSuccess(phone)
+                            val token = withContext(Dispatchers.IO) { UjingApi.login(targetPhone, targetCaptcha) }
+                            UjingRepository.saveSession(targetPhone, token)
+                            onLoginSuccess(targetPhone)
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             errorMsg = UserFeedback.message(e.message, "登录失败，请检查验证码后重试")
                         } finally {
+                            captcha = LoginSecretPolicy.clearSmsCode(captcha)
                             isLoggingIn = false
                         }
                     }

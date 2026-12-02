@@ -233,7 +233,16 @@ class LoginViewModel : ViewModel() {
         password = if (isSmsMode) "" else savedCredential?.takeIf { it.phone == phone }?.password.orEmpty()
         smsCode = ""
     }
+    fun prepareQzxyStep() {
+        step = LoginStep.QZXY
+        restorePasswordLogin()
+    }
+
     fun startUjingStep(prefillPhone: String) {
+        loginResult = null
+        password = LoginSecretPolicy.clearPassword(password)
+        smsCode = ""
+        errorMessage = null
         step = LoginStep.UJING
         ujingErrorMessage = null
         ujingLoginSuccess = false
@@ -241,6 +250,12 @@ class LoginViewModel : ViewModel() {
         if (ujingPhone.isBlank() && cleaned.isNotBlank()) {
             ujingPhone = cleaned
         }
+    }
+
+    /** 页面卸载时兜底清理瞬态登录结果，避免后续重新进入登录页命中陈旧成功态。 */
+    fun clearTransientResults() {
+        loginResult = null
+        ujingLoginSuccess = false
     }
 
     fun updateUjingPhone(value: String) {

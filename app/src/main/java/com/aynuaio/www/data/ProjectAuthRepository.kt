@@ -1,6 +1,7 @@
 package com.aynuaio.www.data
 
 import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
 import com.aynuaio.www.api.*
 import com.aynuaio.www.utils.AppLogger
 import com.aynuaio.www.utils.PrefsHelper
@@ -9,8 +10,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 private data class ProjectAccountsSnapshot(
-    val owner: String,
-    val accounts: Map<String, String> = emptyMap()
+    @SerializedName("owner") val owner: String,
+    @SerializedName("accounts") val accounts: Map<String, String> = emptyMap()
 ) {
     fun belongsTo(session: ProjectAuthContext): Boolean = owner == session.owner
 }

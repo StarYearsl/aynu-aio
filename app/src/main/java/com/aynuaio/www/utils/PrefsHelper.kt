@@ -29,13 +29,16 @@ object PrefsHelper {
     /** 是否已经 init 过。 */
     val isInitialized: Boolean get() = ::prefs.isInitialized
 
+    @Synchronized
     fun init(context: Context) {
+        if (isInitialized) return
+        val appContext = context.applicationContext
         val encrypted = try {
-            val masterKey = MasterKey.Builder(context)
+            val masterKey = MasterKey.Builder(appContext)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
                 .build()
             EncryptedSharedPreferences.create(
-                context,
+                appContext,
                 FILE_ENCRYPTED,
                 masterKey,
                 EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
@@ -50,7 +53,7 @@ object PrefsHelper {
             prefs = encrypted
             usingPlaintextFallback = false
         } else {
-            prefs = context.getSharedPreferences(FILE_PLAIN, Context.MODE_PRIVATE)
+            prefs = appContext.getSharedPreferences(FILE_PLAIN, Context.MODE_PRIVATE)
             usingPlaintextFallback = true
             AppLogger.w("加密存储初始化失败，本次运行使用明文存储（$FILE_PLAIN）")
         }

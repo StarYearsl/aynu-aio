@@ -39,4 +39,29 @@ class UjingAlipayBridgeSecurityTest {
         assertFalse(UjingAlipayBridge.isSafeAlipayIntentUri(contentScheme))
         assertFalse(UjingAlipayBridge.isSafeAlipayIntentUri(httpsWithoutPackage))
     }
+
+    @Test
+    fun `blocks dangerous actions and launchFlags in intent uris`() {
+        val viewAction =
+            "intent://platformapi/startapp?appId=20000067#Intent;scheme=alipays;action=android.intent.action.VIEW;package=com.eg.android.AlipayGphone;end"
+        val evilAction =
+            "intent://platformapi/startapp#Intent;scheme=alipays;action=android.intent.action.DELETE;package=com.eg.android.AlipayGphone;end"
+        val customFlags =
+            "intent://platformapi/startapp#Intent;scheme=alipays;launchFlags=0x10000000;package=com.eg.android.AlipayGphone;end"
+
+        assertTrue(UjingAlipayBridge.isSafeAlipayIntentUri(viewAction))
+        assertFalse(UjingAlipayBridge.isSafeAlipayIntentUri(evilAction))
+        assertFalse(UjingAlipayBridge.isSafeAlipayIntentUri(customFlags))
+    }
+
+    @Test
+    fun `external pay url only allows http and https with valid host`() {
+        assertTrue(UjingAlipayBridge.isSafeExternalHttpUrl("https://cashier.ujing.online/h5/pay?id=1"))
+        assertTrue(UjingAlipayBridge.isSafeExternalHttpUrl("http://example.com/pay"))
+        assertFalse(UjingAlipayBridge.isSafeExternalHttpUrl("alipays://platformapi/startapp?appId=20000067"))
+        assertFalse(UjingAlipayBridge.isSafeExternalHttpUrl("intent://evil#Intent;end"))
+        assertFalse(UjingAlipayBridge.isSafeExternalHttpUrl("file:///etc/passwd"))
+        assertFalse(UjingAlipayBridge.isSafeExternalHttpUrl("javascript:alert(1)"))
+        assertFalse(UjingAlipayBridge.isSafeExternalHttpUrl("https:///no-host"))
+    }
 }

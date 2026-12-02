@@ -1,9 +1,12 @@
 package com.aynuaio.www
 
 import android.content.Intent
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.*
@@ -14,11 +17,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aynuaio.www.api.NetworkModule
 import com.aynuaio.www.data.UjingRepository
@@ -56,10 +59,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         if (savedInstanceState == null) navRequest.value = intent.toNavRequest()
-        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
-        PrefsHelper.init(this)
         AppLogger.init(this)
-        AppLogger.installCrashHandler(this)
+        PrefsHelper.init(this)
 
         val initialThemeMode = try {
             ThemeMode.valueOf(PrefsHelper.themeMode)
@@ -239,6 +240,7 @@ class MainActivity : ComponentActivity() {
                                         // 趣智校园被挤号仅清理趣智会话，保留独立的 U 净洗衣登录态
                                         mainViewModel.logout(clearUjing = false)
                                         editingCards = false
+                                        userSettingsVisible = false
                                         hasQzxyLogin = false
                                         ujingOnboardingDone = UjingRepository.hasValidSession() || PrefsHelper.ujingOnboardingSkipped
                                     },
@@ -291,13 +293,15 @@ class MainActivity : ComponentActivity() {
 
     private fun updateStatusBarColor(themeMode: ThemeMode) {
         val isDarkMode = themeMode == ThemeMode.DARK
-        window.statusBarColor = when {
-            isDarkMode -> android.graphics.Color.parseColor("#0E131D")
-            else -> android.graphics.Color.parseColor("#F1F5F9")
+        val barStyle = if (isDarkMode) {
+            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
         }
-        androidx.core.view.WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !isDarkMode
-        }
+        enableEdgeToEdge(
+            statusBarStyle = barStyle,
+            navigationBarStyle = barStyle
+        )
     }
 }
 
@@ -315,15 +319,15 @@ private fun KeepAliveTabHost(
     content: @Composable (Int) -> Unit
 ) {
     val mountedTabs = remember { mutableStateMapOf<Int, Boolean>() }
-    if (mountedTabs[currentTab] != true) {
-        mountedTabs[currentTab] = true
-    }
 
     var settledTab by remember { mutableIntStateOf(currentTab) }
     var leavingTab by remember { mutableIntStateOf(-1) }
     val progress = remember { Animatable(1f) }
 
     LaunchedEffect(currentTab) {
+        if (mountedTabs[currentTab] != true) {
+            mountedTabs[currentTab] = true
+        }
         if (currentTab != settledTab) {
             leavingTab = settledTab
             settledTab = currentTab
@@ -340,7 +344,7 @@ private fun KeepAliveTabHost(
 
     Box(modifier = Modifier.fillMaxSize()) {
         for (tab in 0..2) {
-            if (mountedTabs[tab] != true) continue
+            if (tab != currentTab && mountedTabs[tab] != true) continue
             key(tab) {
                 val isEntering = tab == settledTab
                 val isLeaving = tab == leavingTab && leavingTab != settledTab

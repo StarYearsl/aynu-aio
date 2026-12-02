@@ -8,8 +8,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -63,8 +65,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.aynuaio.www.R
@@ -98,15 +98,10 @@ class QrScannerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        @Suppress("DEPRECATION")
-        window.statusBarColor = AndroidColor.TRANSPARENT
-        @Suppress("DEPRECATION")
-        window.navigationBarColor = AndroidColor.TRANSPARENT
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
-        }
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        )
 
         val hasFlash = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)
         val themeMode = try {
@@ -165,7 +160,8 @@ private fun QrScannerScreen(
     ) == PackageManager.PERMISSION_GRANTED
 
     var hasCameraPermission by remember { mutableStateOf(checkCameraGranted()) }
-    var permissionRequestedOnce by remember { mutableStateOf(false) }
+    var hasAttemptedRequest by remember { mutableStateOf(false) }
+    var deniedAfterRequest by remember { mutableStateOf(false) }
     var torchOn by remember { mutableStateOf(false) }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var barcodeViewRef by remember { mutableStateOf<BarcodeView?>(null) }
@@ -173,8 +169,8 @@ private fun QrScannerScreen(
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        permissionRequestedOnce = true
         hasCameraPermission = granted
+        deniedAfterRequest = !granted
         if (granted) cameraError = null
     }
 
@@ -190,8 +186,8 @@ private fun QrScannerScreen(
 
     // 首次进入无权限时主动触发一次系统授权请求（如进程重建或外部撤销后恢复）
     LaunchedEffect(Unit) {
-        if (!hasCameraPermission && !permissionRequestedOnce) {
-            permissionRequestedOnce = true
+        if (!hasCameraPermission && !hasAttemptedRequest) {
+            hasAttemptedRequest = true
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
@@ -270,13 +266,20 @@ private fun QrScannerScreen(
                         })
                         barcodeViewRef = this
                     }
+                },
+                onRelease = { view ->
+                    runCatching { view.setTorch(false) }
+                    view.pause()
+                    if (barcodeViewRef === view) {
+                        barcodeViewRef = null
+                    }
                 }
             )
         }
 
         if (!hasCameraPermission) {
             val activity = context as? ComponentActivity
-            val permanentlyDenied = permissionRequestedOnce && activity != null &&
+            val permanentlyDenied = deniedAfterRequest && activity != null &&
                 !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
             CameraPermissionCard(
                 permanentlyDenied = permanentlyDenied,

@@ -29,16 +29,25 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.aynuaio.www.model.UjingModuleType
 import com.aynuaio.www.model.UjingOrderActionPolicy
+import com.aynuaio.www.model.UjingOrderDetail
 import com.aynuaio.www.model.UjingOrderPlanner
 import com.aynuaio.www.model.UjingOrderStatus
 import com.aynuaio.www.model.formatCents
 import com.aynuaio.www.ui.theme.AppColors
 import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val SHEET_TIME_HM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+
+private fun formatSheetTimeHm(ts: Long): String =
+    Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).format(SHEET_TIME_HM)
 
 private fun Context.findActivity(): Activity? {
     var ctx: Context? = this
@@ -491,13 +500,18 @@ private fun CashierContent(
     onPay: () -> Unit,
     onCancelOrder: () -> Unit
 ) {
+    val lifecycleOwner = LocalLifecycleOwner.current
     var leftSec by remember(state.deadlineMs) {
         mutableIntStateOf(((state.deadlineMs - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(0))
     }
-    LaunchedEffect(state.deadlineMs) {
-        while (leftSec > 0) {
-            delay(1_000L)
-            leftSec = ((state.deadlineMs - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(0)
+    LaunchedEffect(state.deadlineMs, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val next = ((state.deadlineMs - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(0)
+                leftSec = next
+                if (next <= 0) break
+                delay(1_000L)
+            }
         }
     }
     val countdownBadge = String.format(Locale.getDefault(), "%d:%02d", leftSec / 60, leftSec % 60)
@@ -813,7 +827,6 @@ private fun RunningContent(
     onCancelOrder: () -> Unit
 ) {
     val detail = state.detail
-    val nowMs = nowMsProvider()
     val statusLabel = when {
         detail.isPauseStatus == true -> "已暂停"
         !detail.statusRemark.isNullOrBlank() -> detail.statusRemark
@@ -822,10 +835,6 @@ private fun RunningContent(
     val endAt = detail.endAt()
     val isPureBle = UjingModuleType.isPureBle(detail.moduleType)
     val isTerminal = UjingOrderActionPolicy.isTerminal(detail.status)
-    val startingElapsedMs = state.startingSinceMs?.let { (nowMs - it).coerceAtLeast(0L) } ?: 0L
-    val canPauseResume = detail.status in setOf(30, 40) && !isPureBle
-    val canRestart = UjingOrderActionPolicy.canRestartInDetail(detail.status, startingElapsedMs) && !isPureBle
-    val canCancel = UjingOrderActionPolicy.canCancelInDetail(detail.status, startingElapsedMs)
 
     Column(modifier = Modifier.fillMaxWidth().padding(22.dp)) {
         SheetHeader(title = detail.title(), badge = statusLabel, onClose = onClose)
@@ -842,14 +851,7 @@ private fun RunningContent(
                 detail.cycle?.let { PriceRow("模式", it) }
                 when {
                     endAt != null -> {
-                        val remainSec = ((endAt - nowMs) / 1000L).toInt().coerceAtLeast(0)
-                        val countdown = if (remainSec <= 0) {
-                            "可能已洗完"
-                        } else {
-                            val eta = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(endAt))
-                            "${UjingOrderActionPolicy.formatRemainingDuration(remainSec)} · 预计 $eta"
-                        }
-                        PriceRow("剩余时间", countdown, AppColors.Accent)
+                        RunningCountdownRow(endAt = endAt, nowMsProvider = nowMsProvider)
                     }
                     detail.isPauseStatus == true -> {
                         PriceRow("当前状态", "已暂停", AppColors.Warning)
@@ -894,56 +896,104 @@ private fun RunningContent(
                 colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent)
             ) { Text("关闭", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
         } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            RunningActionButtons(
+                detail = detail,
+                startingSinceMs = state.startingSinceMs,
+                busyAction = state.busyAction,
+                isPureBle = isPureBle,
+                nowMsProvider = nowMsProvider,
+                onRefresh = onRefresh,
+                onTogglePause = onTogglePause,
+                onRestart = onRestart,
+                onCancelOrder = onCancelOrder
+            )
+        }
+    }
+}
+
+@Composable
+private fun RunningCountdownRow(
+    endAt: Long,
+    nowMsProvider: () -> Long
+) {
+    val nowMs = nowMsProvider()
+    val remainSec = ((endAt - nowMs) / 1000L).toInt().coerceAtLeast(0)
+    val countdown = if (remainSec <= 0) {
+        "可能已洗完"
+    } else {
+        "${UjingOrderActionPolicy.formatRemainingDuration(remainSec)} · 预计 ${formatSheetTimeHm(endAt)}"
+    }
+    PriceRow("剩余时间", countdown, AppColors.Accent)
+}
+
+@Composable
+private fun RunningActionButtons(
+    detail: UjingOrderDetail,
+    startingSinceMs: Long?,
+    busyAction: Boolean,
+    isPureBle: Boolean,
+    nowMsProvider: () -> Long,
+    onRefresh: () -> Unit,
+    onTogglePause: () -> Unit,
+    onRestart: () -> Unit,
+    onCancelOrder: () -> Unit
+) {
+    // 仅 21(启动中) 需要监听 15 秒解锁倒计时，其余状态不订阅 nowMsProvider 避免每秒无效重组
+    val startingElapsedMs = if (detail.status == 21 && startingSinceMs != null) {
+        (nowMsProvider() - startingSinceMs).coerceAtLeast(0L)
+    } else 0L
+    val canPauseResume = detail.status in setOf(30, 40) && !isPureBle
+    val canRestart = UjingOrderActionPolicy.canRestartInDetail(detail.status, startingElapsedMs) && !isPureBle
+    val canCancel = UjingOrderActionPolicy.canCancelInDetail(detail.status, startingElapsedMs)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        OutlinedButton(
+            onClick = onRefresh,
+            enabled = !busyAction,
+            modifier = Modifier.weight(1f),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Text("刷新状态", fontSize = 14.sp, color = AppColors.Accent)
+        }
+        if (canPauseResume) {
+            Button(
+                onClick = onTogglePause,
+                enabled = !busyAction,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent)
             ) {
-                OutlinedButton(
-                    onClick = onRefresh,
-                    enabled = !state.busyAction,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text("刷新状态", fontSize = 14.sp, color = AppColors.Accent)
-                }
-                if (canPauseResume) {
-                    Button(
-                        onClick = onTogglePause,
-                        enabled = !state.busyAction,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent)
-                    ) {
-                        Text(
-                            if (detail.isPauseStatus == true) "继续运行" else "暂停",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                } else if (canRestart) {
-                    Button(
-                        onClick = onRestart,
-                        enabled = !state.busyAction,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent)
-                    ) {
-                        Text("重新启动", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
+                Text(
+                    if (detail.isPauseStatus == true) "继续运行" else "暂停",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
-            if (canCancel) {
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onCancelOrder,
-                    enabled = !state.busyAction,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AppColors.Danger)
-                ) {
-                    Text(if (state.busyAction) "处理中…" else "取消订单", fontSize = 14.sp)
-                }
+        } else if (canRestart) {
+            Button(
+                onClick = onRestart,
+                enabled = !busyAction,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent)
+            ) {
+                Text("重新启动", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
+        }
+    }
+    if (canCancel) {
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onCancelOrder,
+            enabled = !busyAction,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = AppColors.Danger)
+        ) {
+            Text(if (busyAction) "处理中…" else "取消订单", fontSize = 14.sp)
         }
     }
 }

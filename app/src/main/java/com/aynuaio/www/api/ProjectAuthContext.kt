@@ -1,5 +1,6 @@
 package com.aynuaio.www.api
 
+import com.google.gson.annotations.SerializedName
 import java.io.IOException
 import okhttp3.FormBody
 import okhttp3.Request
@@ -29,7 +30,11 @@ data class ProjectAuthContext(
 
 class ProjectAuthException(message: String) : IOException(message)
 
-data class UserProjectItem(val userId: Long = 0, val projectId: Long = 0, val accountId: Long = 0)
+data class UserProjectItem(
+    @SerializedName("userId") val userId: Long = 0,
+    @SerializedName("projectId") val projectId: Long = 0,
+    @SerializedName("accountId") val accountId: Long = 0
+)
 
 /** 不接受其他用户、无效 ID 或同项目多账户歧义。默认账户始终以登录响应为准。 */
 fun projectAccountMap(items: List<UserProjectItem>, session: ProjectAuthContext): Map<String, String> =

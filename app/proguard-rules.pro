@@ -27,6 +27,7 @@
 -keepattributes Signature, Exceptions, *Annotation*
 -dontwarn sun.misc.**
 -keep class com.aynuaio.www.model.** { *; }
+-keep class com.aynuaio.www.api.UserProjectItem { *; }
 -keep class com.aynuaio.www.data.UseCodeQuota { *; }
 -keep class com.aynuaio.www.data.ProjectAccountsSnapshot { *; }
 -keep class com.google.gson.reflect.TypeToken { *; }

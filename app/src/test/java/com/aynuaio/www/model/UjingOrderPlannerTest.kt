@@ -449,4 +449,50 @@ class UjingOrderPlannerTest {
         assertNull(base.copy(status = 21).endAt())
         assertEquals(1_600_000L, base.copy(status = 30).endAt())
     }
+
+    @Test
+    fun `payment arguments ignores unrelated top-level urls and only scans trusted payInfo urls`() {
+        val unrelatedTopLevel = """
+            {
+              "helpDoc": "https://cdn.example.com/help.html",
+              "bannerImg": "https://ads.example.com/banner.png",
+              "channel": "alipayF2F"
+            }
+        """.trimIndent()
+        val parsedUnrelated = UjingPaymentArguments.from(JsonParser.parseString(unrelatedTopLevel).asJsonObject, "alipayF2F")
+        assertNull(parsedUnrelated.payUrl)
+
+        val trustedInPayInfo = """
+            {
+              "payInfo": {
+                "customCashier": "https://qr.alipay.com/bax123456",
+                "icon": "https://ads.example.com/icon.png"
+              },
+              "channel": "alipayF2F"
+            }
+        """.trimIndent()
+        val parsedTrusted = UjingPaymentArguments.from(JsonParser.parseString(trustedInPayInfo).asJsonObject, "alipayF2F")
+        assertEquals("https://qr.alipay.com/bax123456", parsedTrusted.payUrl)
+    }
+
+    @Test
+    fun `cashier deadline respects server remain seconds, expireTime, createTime, and fallback`() {
+        val now = 1_764_000_120_000L
+        val base = UjingOrderDetail(
+            orderId = 1L, orderNo = null, deviceId = null, deviceNo = null,
+            deviceTypeId = 2, deviceTypeName = null, storeName = null, serviceSubjectId = null,
+            macAddress = null, moduleType = 7, status = 10, statusRemark = null, payFlag = 0,
+            payPriceYuan = 3.0, wpOrder = null, workTime = 35, remainTime = null,
+            isPauseStatus = false, cycle = null, fetchedAt = now
+        )
+        // 1. 服务端直接给 payRemainSeconds=65
+        assertEquals(now + 65_000L, UjingOrderActionPolicy.resolveCashierDeadlineMs(base.copy(payRemainSeconds = 65), now))
+        // 2. 服务端给 expireTime（毫秒时间戳）
+        assertEquals(now + 90_000L, UjingOrderActionPolicy.resolveCashierDeadlineMs(base.copy(expireTime = (now + 90_000L).toString()), now))
+        // 3. 服务端给 2 分钟前的 createTime → 剩余 60 秒
+        val createdTwoMinAgo = (now - 120_000L).toString()
+        assertEquals(now + 60_000L, UjingOrderActionPolicy.resolveCashierDeadlineMs(base.copy(createTime = createdTwoMinAgo), now))
+        // 4. 无任何时间字段时保守回退 now + 180s
+        assertEquals(now + 180_000L, UjingOrderActionPolicy.resolveCashierDeadlineMs(base, now))
+    }
 }

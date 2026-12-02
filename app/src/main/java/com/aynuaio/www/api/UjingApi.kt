@@ -4,6 +4,9 @@ import com.aynuaio.www.utils.AppLogger
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -39,7 +42,7 @@ object UjingApi {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val secureRandom = SecureRandom()
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = SharedHttpClient.base.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
@@ -81,13 +84,13 @@ object UjingApi {
     private fun safeErrorBodySnippet(path: String, text: String): String =
         if (path in REDACTED_BODY_PATHS) "(redacted)" else text.take(400)
 
-    private fun request(
+    private suspend fun request(
         method: String,
         path: String,
         headers: Map<String, String>,
         query: Map<String, String>? = null,
         body: JsonObject? = null
-    ): JsonObject {
+    ): JsonObject = withContext(Dispatchers.IO) {
         val url = buildString {
             append(BASE).append(path)
             if (!query.isNullOrEmpty()) {
@@ -117,7 +120,7 @@ object UjingApi {
 
         val start = System.currentTimeMillis()
         try {
-            client.newCall(builder.build()).execute().use { resp ->
+            client.newCall(builder.build()).executeCancellable { resp ->
                 val took = System.currentTimeMillis() - start
                 val text = resp.body?.string().orEmpty()
                 AppLogger.i("UJING HTTP ${resp.code} $method $path (${took}ms)")
@@ -138,15 +141,17 @@ object UjingApi {
                 val code = json.optIntOrNull("code") ?: if (resp.code in 200..299) -1 else resp.code
                 if (resp.code !in 200..299 || (code != 0 && code != 200)) {
                     val msg = json.optStringOrNull("message")
-                        ?: json?.optStringOrNull("msg")
+                        ?: json.optStringOrNull("msg")
                         ?: json.optStringOrNull("error")
                         ?: json.optStringOrNull("reason")
                         ?: "U净接口错误 (HTTP ${resp.code}, code=$code)"
                     AppLogger.w("UJING ERR HTTP ${resp.code} $method $path${formatSafeQuery(query)} body=${safeErrorBodySnippet(path, text)}")
                     throw UjingApiException(if (resp.code !in 200..299) resp.code else code, msg)
                 }
-                return json
+                json
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: UjingApiException) {
             throw e
         } catch (e: Exception) {
@@ -173,7 +178,7 @@ object UjingApi {
     }
 
     /** 发送短信验证码：新版 HMAC 签名端点优先，仅在端点/签名失效时降级旧版。 */
-    fun sendCaptcha(mobile: String) {
+    suspend fun sendCaptcha(mobile: String) {
         try {
             val nonce = randomNonce()
             val timestamp = System.currentTimeMillis() / 1000
@@ -191,6 +196,8 @@ object UjingApi {
                 )
             )
             return
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (!shouldFallbackLegacyCaptcha(e)) throw e
             AppLogger.w("UJING 新版验证码接口不可用，降级旧版接口: ${e.message}")
@@ -210,7 +217,7 @@ object UjingApi {
     }
 
     /** 短信验证码登录，返回 JWT token。 */
-    fun login(mobile: String, captcha: String): String {
+    suspend fun login(mobile: String, captcha: String): String {
         val body = JsonObject().apply {
             addProperty("mobile", mobile)
             addProperty("captcha", captcha)
@@ -227,7 +234,7 @@ object UjingApi {
     }
 
     /** 扫码查询洗衣机状态（核心接口），返回 data.result 原始 JSON。 */
-    fun scanWasherCode(token: String, qrCode: String): JsonObject {
+    suspend fun scanWasherCode(token: String, qrCode: String): JsonObject {
         val body = JsonObject().apply { addProperty("qrCode", qrCode) }
         val json = request(
             method = "POST",
@@ -240,7 +247,7 @@ object UjingApi {
     }
 
     /** 设备程序详情（用于下单选程序/投放液），失败抛出异常。 */
-    fun programInfoStrict(token: String, deviceId: String): JsonObject =
+    suspend fun programInfoStrict(token: String, deviceId: String): JsonObject =
         request(
             method = "GET",
             path = "/api/v1/app/washer/devices/program/info",
@@ -250,14 +257,16 @@ object UjingApi {
             ?: throw UjingApiException(0, "未获取到设备程序信息")
 
     /** 设备程序详情（用于补全门店名/机号/机型），辅助接口失败返回 null。 */
-    fun programInfo(token: String, deviceId: String): JsonObject? = try {
+    suspend fun programInfo(token: String, deviceId: String): JsonObject? = try {
         programInfoStrict(token, deviceId)
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Exception) {
         null
     }
 
     /** 创建洗衣订单，返回 orderId。 */
-    fun createOrder(token: String, body: JsonObject): Long {
+    suspend fun createOrder(token: String, body: JsonObject): Long {
         val data = request(
             method = "POST",
             path = "/api/v1/orders/create",
@@ -270,7 +279,7 @@ object UjingApi {
     }
 
     /** 取消订单（支持待支付/已支付未启动/启动中窗口），返回服务端提示文案（若有）。 */
-    fun cancelOrder(token: String, orderId: Long): String? {
+    suspend fun cancelOrder(token: String, orderId: Long): String? {
         val body = JsonObject().apply { addProperty("orderId", orderId.toString()) }
         val json = request(
             method = "POST",
@@ -289,7 +298,7 @@ object UjingApi {
     }
 
     /** 订单详情（含金额与投放液子单），失败抛出异常。 */
-    fun orderDetailStrict(token: String, orderId: Long): JsonObject =
+    suspend fun orderDetailStrict(token: String, orderId: Long): JsonObject =
         request(
             method = "GET",
             path = "/api/v1/orders/$orderId/detail",
@@ -299,7 +308,7 @@ object UjingApi {
             ?: throw UjingApiException(0, "未获取到订单详情")
 
     /** 查询可用支付渠道列表。 */
-    fun paymentMethods(
+    suspend fun paymentMethods(
         token: String,
         orderId: Long,
         serviceSubjectId: String?,
@@ -375,7 +384,7 @@ object UjingApi {
      * 获取洗衣支付参数（washer 严格走 GET，参数全拼 query）。
      * 省略空字符串与无关可选参数；若遇 HTTP 500 则用精简核心参数集降级重试一次。
      */
-    fun paymentArguments(
+    suspend fun paymentArguments(
         token: String,
         orderId: Long,
         channel: String,
@@ -425,19 +434,21 @@ object UjingApi {
     }
 
     /** 支付回执通知（SDK 返回后立即调用）。 */
-    fun payStatus(token: String, orderId: Long, channel: String): JsonObject? = try {
+    suspend fun payStatus(token: String, orderId: Long, channel: String): JsonObject? = try {
         request(
             method = "GET",
             path = "/api/v1/payment/$orderId/payStatus",
             headers = bizHeaders(token),
             query = mapOf("channel" to channel)
         ).optJsonObject("data")
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Exception) {
         null
     }
 
     /** 轮询支付结果，返回状态字符串（"3" 表示成功）。 */
-    fun lastPayStatus(token: String, orderId: Long, orderNo: String?): String? {
+    suspend fun lastPayStatus(token: String, orderId: Long, orderNo: String?): String? {
         val path = if (!orderNo.isNullOrBlank()) {
             "/api/v1/app/payment/0/lastPayStatus"
         } else {
@@ -458,7 +469,7 @@ object UjingApi {
     }
 
     /** 子账户余额（giftBalance + rechargeBalance，单位分），失败静默返回 null。 */
-    fun userBalance(token: String, serviceSubjectId: String?): JsonObject? {
+    suspend fun userBalance(token: String, serviceSubjectId: String?): JsonObject? {
         if (serviceSubjectId.isNullOrBlank()) return null
         return try {
             request(
@@ -467,13 +478,15 @@ object UjingApi {
                 headers = bizHeaders(token),
                 query = mapOf("serviceSubjectId" to serviceSubjectId)
             ).optJsonObject("data")
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
     }
 
     /** 平台红包额度（type=1 washer），失败静默返回 0。 */
-    fun redPacketTotalAmountCents(token: String): Int = try {
+    suspend fun redPacketTotalAmountCents(token: String): Int = try {
         val data = request(
             method = "GET",
             path = "/api/v1/redpackets/totalAmount",
@@ -483,12 +496,14 @@ object UjingApi {
         data?.optIntOrNull("totalAmount")
             ?: data?.optIntOrNull("amount")
             ?: 0
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Exception) {
         0
     }
 
     /** 商家可用优惠券列表，失败静默返回空列表。 */
-    fun couponInfo(
+    suspend fun couponInfo(
         token: String,
         serviceSubjectId: String?,
         deviceTypeId: Int?,
@@ -519,13 +534,15 @@ object UjingApi {
                 ?: json.optJsonObject("data")?.optJsonArray("coupons")
                 ?: JsonArray()
             buildList { arr.forEachObj { add(it) } }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             emptyList()
         }
     }
 
     /** 启动前检查（核验投放液与设备准备状态）。 */
-    fun prepareToStartForBLEAndCheckWP(token: String, orderId: Long): Boolean = try {
+    suspend fun prepareToStartForBLEAndCheckWP(token: String, orderId: Long): Boolean = try {
         val json = request(
             method = "GET",
             path = "/api/v1/app/orders/$orderId/prepareToStartForBLEAndCheckWP",
@@ -534,12 +551,14 @@ object UjingApi {
         json.optFlexibleBool("data")
             ?: json.optJsonObject("data")?.optFlexibleBool("ready")
             ?: true
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Exception) {
         false
     }
 
     /** 联网机型云端控制：start / selfClean / stop / continue / restart。 */
-    fun controlOrder(token: String, orderId: Long, action: String) {
+    suspend fun controlOrder(token: String, orderId: Long, action: String) {
         request(
             method = "GET",
             path = "/api/v1/orders/$orderId/control/$action",
@@ -548,7 +567,7 @@ object UjingApi {
     }
 
     /** 查询自己当前进行中的订单列表。 */
-    fun runningOrders(token: String): List<JsonObject> {
+    suspend fun runningOrders(token: String): List<JsonObject> {
         val json = request(
             method = "GET",
             path = "/api/v1/orders/running",
@@ -566,13 +585,15 @@ object UjingApi {
      * 订单详情（含 status / statusRemark / remainTime 秒 / workTime 分钟）。
      * 扫到他人占用中的 orderId 可能被服务端拒绝，失败静默返回 null。
      */
-    fun orderDetail(token: String, orderId: Long): JsonObject? = try {
+    suspend fun orderDetail(token: String, orderId: Long): JsonObject? = try {
         request(
             method = "GET",
             path = "/api/v1/orders/$orderId/detail",
             headers = bizHeaders(token),
             query = mapOf("additional" to "price")
         ).optJsonObject("data")
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Exception) {
         null
     }

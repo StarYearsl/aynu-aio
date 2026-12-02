@@ -14,6 +14,8 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import com.google.gson.JsonParser
 import com.aynuaio.www.BuildConfig
+import com.aynuaio.www.api.SharedHttpClient
+import com.aynuaio.www.api.executeCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -80,7 +82,7 @@ object ApkUpdater {
 
     private const val PROGRESS_THROTTLE_MS = 100L
 
-    private val client = OkHttpClient.Builder()
+    private val client = SharedHttpClient.base.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
@@ -191,12 +193,11 @@ object ApkUpdater {
             .header("User-Agent", "aynu-aio-Android")
             .build()
 
-        val declaredLength: Long
-        try {
-            client.newCall(req).execute().use { resp ->
+        val declaredLength: Long = try {
+            client.newCall(req).executeCancellable { resp ->
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
                 val body = resp.body ?: error("服务器响应为空")
-                declaredLength = body.contentLength()
+                val contentLength = body.contentLength()
 
                 temp.outputStream().use { out ->
                     body.byteStream().use { input ->
@@ -210,18 +211,19 @@ object ApkUpdater {
                             if (n < 0) break
                             out.write(buf, 0, n)
                             done += n
-                            val pct = if (declaredLength > 0) ((done * 100) / declaredLength).toInt().coerceIn(0, 100) else -1
+                            val pct = if (contentLength > 0) ((done * 100) / contentLength).toInt().coerceIn(0, 100) else -1
                             val now = System.currentTimeMillis()
                             val shouldEmit = (pct != lastPct && (now - lastEmitMs >= PROGRESS_THROTTLE_MS || pct == 100)) ||
-                                (declaredLength <= 0 && now - lastEmitMs >= PROGRESS_THROTTLE_MS)
+                                (contentLength <= 0 && now - lastEmitMs >= PROGRESS_THROTTLE_MS)
                             if (shouldEmit) {
                                 lastPct = pct
                                 lastEmitMs = now
-                                onProgress(done, declaredLength, pct)
+                                onProgress(done, contentLength, pct)
                             }
                         }
                     }
                 }
+                contentLength
             }
         } catch (e: Exception) {
             // 取消或失败都别留下半截文件占着缓存
@@ -260,14 +262,14 @@ object ApkUpdater {
         return target
     }
 
-    private fun fetchExpectedSha256(releaseTag: String, fileName: String): String? {
+    private suspend fun fetchExpectedSha256(releaseTag: String, fileName: String): String? {
         val req = Request.Builder()
             .url("https://api.github.com/repos/StarYearsl/aynu-aio/releases/tags/${Uri.encode(releaseTag)}")
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "aynu-aio-Android")
             .build()
         return try {
-            client.newCall(req).execute().use { resp ->
+            client.newCall(req).executeCancellable { resp ->
                 if (!resp.isSuccessful) return null
                 val json = resp.body?.string() ?: return null
                 val assets = JsonParser.parseString(json).asJsonObject.getAsJsonArray("assets")
@@ -281,6 +283,8 @@ object ApkUpdater {
                     .lowercase()
                     .takeIf { it.matches(Regex("[0-9a-f]{64}")) }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }

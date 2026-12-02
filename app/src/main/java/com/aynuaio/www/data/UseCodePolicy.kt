@@ -1,9 +1,13 @@
 package com.aynuaio.www.data
 
+import com.google.gson.annotations.SerializedName
 import java.time.LocalDate
 
 /** 只保存服务端额度，按账户、项目和自然日隔离。 */
-data class UseCodeQuota(val remaining: Int, val date: String)
+data class UseCodeQuota(
+    @SerializedName("remaining") val remaining: Int,
+    @SerializedName("date") val date: String
+)
 
 object UseCodePolicy {
     const val EXHAUSTED_MESSAGE = "今日换码次数已用完，请明天再来"

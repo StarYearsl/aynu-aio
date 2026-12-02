@@ -7,6 +7,7 @@ import android.net.Uri
 import com.alipay.sdk.app.PayTask
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.net.URI
 import java.net.URLEncoder
 
 sealed interface AlipayPayResult {
@@ -33,7 +34,20 @@ object UjingAlipayBridge {
     private val ALIPAY_ONLY_SCHEMES = setOf("alipays", "alipayqr")
 
     /**
-     * 校验 `intent://` URI 是否仅指向支付宝且不含危险 scheme（纯函数，可直接单测）。
+     * 校验外部浏览器/H5 支付地址：仅允许带有效 host 的 `http://` 或 `https://`，
+     * 阻断 `intent://`、`alipays://`、`file://`、`content://`、`javascript:` 等非 HTTP URI。
+     */
+    internal fun isSafeExternalHttpUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return false
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "https" && scheme != "http") return false
+        return !uri.host.isNullOrBlank()
+    }
+
+    /**
+     * 校验 `intent://` URI 是否仅指向支付宝且不含危险 scheme / action / flags（纯函数，可直接单测）。
      * 运行时还会叠加 `CATEGORY_BROWSABLE` + 清除 `component`/`selector` + 锁定 `ALIPAY_PACKAGE`。
      */
     internal fun isSafeAlipayIntentUri(rawUri: String): Boolean {
@@ -58,6 +72,14 @@ object UjingAlipayBridge {
                 }
                 token.startsWith("component=", ignoreCase = true) -> {
                     // 拒绝显式指定内部或第三方任意 ComponentName 的重定向
+                    return false
+                }
+                token.startsWith("action=", ignoreCase = true) -> {
+                    val action = token.substringAfter('=').trim()
+                    if (action != Intent.ACTION_VIEW) return false
+                }
+                token.startsWith("launchFlags=", ignoreCase = true) -> {
+                    // 拒绝通过 URI 注入自定义 Activity flags
                     return false
                 }
             }
@@ -131,10 +153,14 @@ object UjingAlipayBridge {
                     component = null
                     selector = null
                 }
+                if (intent.action != null && intent.action != Intent.ACTION_VIEW) {
+                    return@runCatching false
+                }
                 val pkg = intent.`package`
                 if (pkg != null && pkg != ALIPAY_PACKAGE) return@runCatching false
+                intent.action = Intent.ACTION_VIEW
                 intent.setPackage(ALIPAY_PACKAGE)
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
                 context.startActivity(intent)
                 true
             }.getOrDefault(false)
@@ -148,6 +174,7 @@ object UjingAlipayBridge {
         if (schemeUrl.startsWith("alipays://", ignoreCase = true)) {
             val openedByPackage = runCatching {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(schemeUrl))
+                    .addCategory(Intent.CATEGORY_BROWSABLE)
                     .setPackage(ALIPAY_PACKAGE)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
@@ -157,16 +184,9 @@ object UjingAlipayBridge {
                 AppLogger.i("ALIPAY_F2F 已拉起支付宝客户端 (20000067)")
                 return true
             }
-            val openedByScheme = openExternalPayUrl(context, schemeUrl)
-            if (openedByScheme) {
-                AppLogger.i("ALIPAY_F2F 已通过 alipays:// 拉起")
-                return true
-            }
         }
 
-        if (trimmed.startsWith("http://", ignoreCase = true) ||
-            trimmed.startsWith("https://", ignoreCase = true)
-        ) {
+        if (isSafeExternalHttpUrl(trimmed)) {
             val h5Ok = openExternalPayUrl(context, trimmed)
             AppLogger.i("ALIPAY_F2F 降级 H5 打开 result=$h5Ok")
             return h5Ok
@@ -174,10 +194,18 @@ object UjingAlipayBridge {
         return false
     }
 
-    fun openExternalPayUrl(context: Context, url: String): Boolean = runCatching {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
-        true
-    }.getOrDefault(false)
+    fun openExternalPayUrl(context: Context, url: String): Boolean {
+        val trimmed = url.trim()
+        if (!isSafeExternalHttpUrl(trimmed)) {
+            AppLogger.w("ALIPAY 已拦截非 HTTP(S) 外部支付链接")
+            return false
+        }
+        return runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
 }

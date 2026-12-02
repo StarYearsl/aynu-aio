@@ -72,7 +72,7 @@ object NetworkModule {
         }
     }
 
-    private val okHttpClient = OkHttpClient.Builder()
+    private val okHttpClient = SharedHttpClient.base.newBuilder()
         .addInterceptor(authInterceptor)
         .addInterceptor(appLogInterceptor)
         .apply {

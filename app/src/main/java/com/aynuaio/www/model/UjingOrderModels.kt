@@ -9,7 +9,11 @@ import com.aynuaio.www.api.optJsonObject
 import com.aynuaio.www.api.optLongOrNull
 import com.aynuaio.www.api.optStringOrNull
 import com.google.gson.JsonObject
+import java.net.URI
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -22,6 +26,11 @@ object UjingOrderActionPolicy {
 
     /** 订单详情轮询间隔：5 秒 */
     const val DETAIL_POLL_INTERVAL_MS = 5_000L
+
+    /** 待支付订单默认超时时长：3 分钟 */
+    const val DEFAULT_PAY_TIMEOUT_MS = 180_000L
+
+    private val LOCAL_DATE_TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
 
     private val LIST_CANCEL_STATUSES = setOf(10, 17, 20)
     private val POLLING_STATUSES = setOf(21, 22, 24, 29, 30, 35)
@@ -45,7 +54,39 @@ object UjingOrderActionPolicy {
 
     fun parseIsoTimestampMs(raw: String?): Long? {
         val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        return runCatching { Instant.parse(text).toEpochMilli() }.getOrNull()
+        text.toLongOrNull()?.let { numeric ->
+            return if (numeric in 1_000_000_000L..9_999_999_999L) numeric * 1000L else numeric
+        }
+        runCatching { Instant.parse(text).toEpochMilli() }.getOrNull()?.let { return it }
+        return runCatching {
+            LocalDateTime.parse(text, LOCAL_DATE_TIME_FMT)
+                .atZone(ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+        }.getOrNull()
+    }
+
+    /**
+     * 计算收银台待支付截止时间戳（毫秒）：
+     * 优先使用服务端下发的剩余秒数或过期时间；其次基于 `createTime + 3 分钟`；
+     * 若字段缺失或存在明显时钟漂移则保守回退至 `nowMs + 180_000L`。
+     */
+    fun resolveCashierDeadlineMs(detail: UjingOrderDetail, nowMs: Long = System.currentTimeMillis()): Long {
+        detail.payRemainSeconds?.takeIf { it >= 0 }?.let { sec ->
+            return detail.fetchedAt + sec * 1000L
+        }
+        parseIsoTimestampMs(detail.expireTime)?.let { expireMs ->
+            if (expireMs in (nowMs - 300_000L)..(nowMs + 3_600_000L)) {
+                return expireMs
+            }
+        }
+        parseIsoTimestampMs(detail.createTime)?.let { createMs ->
+            val candidate = createMs + DEFAULT_PAY_TIMEOUT_MS
+            if (candidate in (nowMs - 300_000L)..(nowMs + DEFAULT_PAY_TIMEOUT_MS + 60_000L)) {
+                return candidate
+            }
+        }
+        return nowMs + DEFAULT_PAY_TIMEOUT_MS
     }
 
     fun formatRemainingDuration(remainSec: Int): String {
@@ -405,6 +446,9 @@ data class UjingOrderDetail(
     val cycle: String?,
     val startTime: String? = null,
     val userClickWashStartTime: String? = null,
+    val createTime: String? = null,
+    val expireTime: String? = null,
+    val payRemainSeconds: Int? = null,
     val fetchedAt: Long = System.currentTimeMillis()
 ) {
     val washPriceCents: Int get() = (payPriceYuan * 100.0).roundToInt().coerceAtLeast(0)
@@ -447,6 +491,13 @@ data class UjingOrderDetail(
                 cycle = o.optStringOrNull("cycle"),
                 startTime = o.optStringOrNull("startTime") ?: o.optStringOrNull("washStartTime"),
                 userClickWashStartTime = o.optStringOrNull("userClickWashStartTime"),
+                createTime = o.optStringOrNull("createTime")
+                    ?: o.optStringOrNull("createdAt")
+                    ?: o.optStringOrNull("gmtCreate"),
+                expireTime = o.optStringOrNull("payExpireTime")
+                    ?: o.optStringOrNull("expireTime")
+                    ?: o.optStringOrNull("payDeadline"),
+                payRemainSeconds = o.optIntOrNull("payRemainTime") ?: o.optIntOrNull("remainPayTime"),
                 fetchedAt = fetchedAt
             )
     }
@@ -524,26 +575,44 @@ data class UjingPaymentArguments(
             return null
         }
 
-        private fun scanAnyUrl(obj: JsonObject?, depth: Int = 0): String? {
+        private val TRUSTED_PAY_HOSTS = listOf(
+            "alipay.com",
+            "alipaydev.com",
+            "ujing.online",
+            "ujing.com.cn"
+        )
+
+        private fun String.isTrustedHttpsPayUrl(): Boolean {
+            val uri = runCatching { URI(this) }.getOrNull() ?: return false
+            if (!uri.scheme.equals("https", ignoreCase = true)) return false
+            val host = uri.host?.lowercase(Locale.ROOT) ?: return false
+            return TRUSTED_PAY_HOSTS.any { allowed -> host == allowed || host.endsWith(".$allowed") }
+        }
+
+        /**
+         * 仅在 `payInfo` 对象内部做兜底扫描（不盲扫顶层 `data`，避免误抓帮助文档/图标/广告链接），
+         * 且只接受 `alipays://`、`intent://` 或受信任支付域名的 `https://` 地址。
+         */
+        private fun scanSafePayInfoUrl(obj: JsonObject?, depth: Int = 0): String? {
             if (obj == null || depth > 2) return null
-            var httpFallback: String? = null
+            var httpsFallback: String? = null
             for ((_, el) in obj.entrySet()) {
                 if (el == null || el.isJsonNull) continue
                 if (el.isJsonPrimitive && el.asJsonPrimitive.isString) {
                     val s = el.asString.trim()
                     if (s.startsWith("alipays://", true) || s.startsWith("intent://", true)) return s
-                    if (httpFallback == null && (s.startsWith("http://", true) || s.startsWith("https://", true))) {
-                        httpFallback = s
+                    if (httpsFallback == null && s.isTrustedHttpsPayUrl()) {
+                        httpsFallback = s
                     }
                 } else if (el.isJsonObject) {
-                    val nested = scanAnyUrl(el.asJsonObject, depth + 1)
+                    val nested = scanSafePayInfoUrl(el.asJsonObject, depth + 1)
                     if (nested != null) {
                         if (nested.startsWith("alipays://", true) || nested.startsWith("intent://", true)) return nested
-                        if (httpFallback == null) httpFallback = nested
+                        if (httpsFallback == null) httpsFallback = nested
                     }
                 }
             }
-            return httpFallback
+            return httpsFallback
         }
 
         private fun summarizeElement(obj: JsonObject?): String {
@@ -577,8 +646,7 @@ data class UjingPaymentArguments(
             val payUrl = urlFromPayInfoStr
                 ?: findPreferredUrl(payInfoObj)
                 ?: findPreferredUrl(data)
-                ?: scanAnyUrl(payInfoObj)
-                ?: scanAnyUrl(data)
+                ?: scanSafePayInfoUrl(payInfoObj)
 
             val orderInfo = payInfoObj?.optStringOrNull("orderInfo")
                 ?: data.optStringOrNull("orderInfo")

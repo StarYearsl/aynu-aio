@@ -50,8 +50,9 @@ import com.aynuaio.www.model.UjingOrderStatus
 import com.aynuaio.www.model.matchesOrder
 import com.aynuaio.www.ui.theme.AppColors
 import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @OptIn(ExperimentalMaterialApi::class)
@@ -1129,11 +1130,14 @@ private fun ManualQrInputDialog(
     )
 }
 
+private val TIME_HM_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+private val TIME_HMS_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.getDefault())
+
 private fun formatTimeHm(ts: Long): String =
-    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))
+    Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).format(TIME_HM_FORMATTER)
 
 private fun formatTimeHms(ts: Long): String =
-    SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(ts))
+    Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).format(TIME_HMS_FORMATTER)
 
 @Composable
 private fun CountdownText(

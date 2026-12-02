@@ -162,6 +162,9 @@ class LaundryViewModel : ViewModel() {
     private var orderFlowJob: Job? = null
     private var detailPollJob: Job? = null
     private var paymentPoller: UjingPaymentPoller? = null
+    private var syncStorageJob: Job? = null
+    private var saveDevicesJob: Job? = null
+    private var devicesMutationVersion: Long = 0L
     var controllingOrderIds by mutableStateOf<Set<Long>>(emptySet())
         private set
 
@@ -174,6 +177,27 @@ class LaundryViewModel : ViewModel() {
         paymentPoller?.close()
         paymentPoller = null
         sessionJob.cancel()
+    }
+
+    /** 统一在主线程提交设备列表变更并串行异步落盘，避免主线程 AES 加密写盘与覆盖竞态。 */
+    private fun commitDevices(updated: List<SavedWasher>) {
+        devicesMutationVersion++
+        devices = updated
+        val snapshot = updated.toList()
+        val previousSave = saveDevicesJob
+        saveDevicesJob = viewModelScope.launch(Dispatchers.IO) {
+            previousSave?.join()
+            UjingRepository.saveDevices(snapshot)
+        }
+    }
+
+    private fun resetOrderFlowJobs() {
+        orderFlowJob?.cancel()
+        orderFlowJob = null
+        paymentPoller?.close()
+        paymentPoller = null
+        detailPollJob?.cancel()
+        detailPollJob = null
     }
 
     /** 同步本地加密存储中的 U净登录态与常用设备（进入主界面或登录弹窗完成后调用）。 */
@@ -190,7 +214,10 @@ class LaundryViewModel : ViewModel() {
 
     /** 后台线程同步本地加密存储，避免冷启动或切页时在主线程触发 AES 解密与 JSON 解析。 */
     fun syncFromStorageAsync() {
-        sessionScope().launch {
+        val versionBefore = devicesMutationVersion
+        syncStorageJob?.cancel()
+        syncStorageJob = sessionScope().launch {
+            saveDevicesJob?.join()
             val (session, loaded) = withContext(Dispatchers.IO) {
                 UjingRepository.currentSession() to UjingRepository.loadDevices()
             }
@@ -198,7 +225,9 @@ class LaundryViewModel : ViewModel() {
             val mobile = session?.mobile.orEmpty()
             if (ujingLoggedIn != logged) ujingLoggedIn = logged
             if (ujingMobile != mobile) ujingMobile = mobile
-            if (devices != loaded) devices = loaded
+            if (devicesMutationVersion == versionBefore && devices != loaded) {
+                devices = loaded
+            }
             storageLoaded = true
         }
     }
@@ -244,12 +273,8 @@ class LaundryViewModel : ViewModel() {
         myOrders = emptyList()
         ordersFetchedAt = null
         ordersError = null
-        orderFlowJob?.cancel()
-        orderFlowJob = null
-        paymentPoller?.close()
-        paymentPoller = null
-        detailPollJob?.cancel()
-        detailPollJob = null
+        syncStorageJob = null
+        resetOrderFlowJobs()
         orderFlow = OrderFlowState.Idle
         controllingOrderIds = emptySet()
         syncFromStorageAsync()
@@ -339,8 +364,7 @@ class LaundryViewModel : ViewModel() {
                 errMsg = null,
                 now = now
             )
-            devices = updated
-            UjingRepository.saveDevices(updated)
+            commitDevices(updated)
             onMessage(if (added) "已加入常用洗衣机" else "已更新洗衣机状态")
             if (scan?.createOrderEnabled == true && program != null) {
                 openProgramFromRaw(
@@ -364,8 +388,7 @@ class LaundryViewModel : ViewModel() {
             live = null,
             errMsg = errMsg
         )
-        devices = updated
-        UjingRepository.saveDevices(updated)
+        commitDevices(updated)
         onMessage(if (added) "已加入常用洗衣机" else "已更新常用洗衣机")
     }
 
@@ -484,8 +507,7 @@ class LaundryViewModel : ViewModel() {
             lastCheckedAt = live.checkedAt,
             lastOrderId = scan?.orderId ?: old.lastOrderId
         )
-        devices = current
-        UjingRepository.saveDevices(current)
+        commitDevices(current)
     }
 
     fun renameDevice(deviceId: String, newName: String) {
@@ -494,14 +516,12 @@ class LaundryViewModel : ViewModel() {
         val updated = devices.map { d ->
             if (d.id == deviceId) d.copy(name = trimmed, customName = true) else d
         }
-        devices = updated
-        UjingRepository.saveDevices(updated)
+        commitDevices(updated)
     }
 
     fun deleteDevice(deviceId: String) {
         val updated = devices.filterNot { it.id == deviceId }
-        devices = updated
-        UjingRepository.saveDevices(updated)
+        commitDevices(updated)
     }
 
     // ── 我的订单（严格手动点击触发查询） ──
@@ -563,20 +583,14 @@ class LaundryViewModel : ViewModel() {
             )
         }
         if (changed) {
-            devices = updated
-            UjingRepository.saveDevices(updated)
+            commitDevices(updated)
         }
     }
 
     // ── 下单 / 支付 / 启动全流程操作 ──
 
     fun dismissOrderFlow() {
-        orderFlowJob?.cancel()
-        orderFlowJob = null
-        paymentPoller?.close()
-        paymentPoller = null
-        detailPollJob?.cancel()
-        detailPollJob = null
+        resetOrderFlowJobs()
         orderFlow = OrderFlowState.Idle
     }
 
@@ -585,6 +599,7 @@ class LaundryViewModel : ViewModel() {
         fallbackDeviceId: String,
         fallbackStoreId: String
     ) {
+        resetOrderFlowJobs()
         val info = UjingProgramInfo.from(rawProgram, fallbackDeviceId, fallbackStoreId)
         if (info.notification?.blocksOrder == true) {
             orderFlow = OrderFlowState.Failed(
@@ -607,7 +622,7 @@ class LaundryViewModel : ViewModel() {
     /** 点击常用洗衣机卡片的「下单」按钮进入流程（先实时核验设备是否空闲并拉取最新程序配置）。 */
     fun openOrderFlowForDevice(device: SavedWasher, onMessage: (String) -> Unit) {
         val token = requireToken(onMessage) ?: return
-        orderFlowJob?.cancel()
+        resetOrderFlowJobs()
         orderFlow = OrderFlowState.Loading("加载程序配置…")
         orderFlowJob = sessionScope().launch {
             try {
@@ -662,7 +677,7 @@ class LaundryViewModel : ViewModel() {
     fun openOrderFlowForExistingOrder(context: Context, orderId: Long, onMessage: (String) -> Unit) {
         if (orderId <= 0L) return
         val token = requireToken(onMessage) ?: return
-        orderFlowJob?.cancel()
+        resetOrderFlowJobs()
         orderFlow = OrderFlowState.Loading("加载订单…")
         orderFlowJob = sessionScope().launch {
             try {
@@ -933,7 +948,7 @@ class LaundryViewModel : ViewModel() {
             useRedPacket = redPacketCents > 0 && defaultChannel?.noSupportRedPacket != true,
             coupons = coupons,
             selectedCoupon = if (defaultChannel?.noSupportCoupon != true) coupons.maxByOrNull { it.discountCents } else null,
-            deadlineMs = System.currentTimeMillis() + 180_000L
+            deadlineMs = UjingOrderActionPolicy.resolveCashierDeadlineMs(detail)
         )
     }
 
