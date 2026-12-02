@@ -104,8 +104,8 @@ private fun loadHiddenCards(value: String): Set<String> =
     value.split(',').map(String::trim).filter(String::isNotEmpty).toSet()
 
 private object UserPageCache {
-    var releasesFetched: Boolean = false
-    var releases: List<GithubRelease> = emptyList()
+    var latestReleaseFetched: Boolean = false
+    var latestRelease: GithubRelease? = null
 }
 
 @Composable
@@ -775,33 +775,32 @@ private fun UpdateCard() {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     // 用进程级缓存，避免每次切到「我的」都重新请求
-    var releases by remember { mutableStateOf(UserPageCache.releases) }
+    var latestRelease by remember { mutableStateOf(UserPageCache.latestRelease) }
     var releaseNotes by remember { mutableStateOf(UserReleaseNotesRepository.local(context)) }
     val lifecycleOwner = LocalLifecycleOwner.current
     var checking by remember { mutableStateOf(false) }
-    var checkedOnce by remember { mutableStateOf(UserPageCache.releasesFetched) }
+    var checkedOnce by remember { mutableStateOf(UserPageCache.latestReleaseFetched) }
     var expandedTag by remember { mutableStateOf<String?>(null) }
     // 更新日志默认只列最近几个版本，其余折叠（见 ③ 处）
     var showAllReleases by remember { mutableStateOf(false) }
 
     val currentVersion = ApkUpdater.currentVersion
-    val latestRelease = releases.firstOrNull()
     val latestTag = latestRelease?.tagName
     // 只有确实比当前新才提示更新——避免 tag 命名差异导致误报"有新版本"
     val hasUpdate = latestTag != null && ApkUpdater.isNewer(latestTag, currentVersion)
     val downloadState = ApkUpdater.state
 
-    // 打开卡片即自动检测一次（已拉取过则跳过）
+    // 打开卡片即自动检测一次（已拉取过则跳过）；检查更新主逻辑只以 /releases/latest 为准
     fun doCheck(force: Boolean = false) {
         if (checking) return
         checking = true
         scope.launch {
             try {
                 val notesTask = async { releaseNotes = UserReleaseNotesRepository.refresh(context.applicationContext, force) }
-                val list = GithubApi.fetchReleases()
-                UserPageCache.releases = list
-                UserPageCache.releasesFetched = true
-                releases = list
+                val latest = GithubApi.fetchLatestRelease()
+                UserPageCache.latestRelease = latest
+                UserPageCache.latestReleaseFetched = true
+                latestRelease = latest
                 checkedOnce = true
                 notesTask.await()
             } finally { checking = false }
@@ -809,7 +808,7 @@ private fun UpdateCard() {
         }
     }
     LaunchedEffect(Unit) {
-        if (!UserPageCache.releasesFetched) doCheck()
+        if (!UserPageCache.latestReleaseFetched) doCheck()
         else releaseNotes = UserReleaseNotesRepository.refresh(context.applicationContext)
     }
     DisposableEffect(lifecycleOwner) {
@@ -835,7 +834,7 @@ private fun UpdateCard() {
             val (statusText, statusColor) = when {
                 checking -> "正在检测更新…" to AppColors.TextSecondary
                 !checkedOnce -> "正在检测更新…" to AppColors.TextSecondary
-                releases.isEmpty() -> "检查更新失败，请重试" to AppColors.Warning
+                latestRelease == null -> "检查更新失败，请重试" to AppColors.Warning
                 hasUpdate -> "发现新版本 $latestTag" to AppColors.Accent
                 else -> "当前已是最新版本" to AppColors.Success
             }
