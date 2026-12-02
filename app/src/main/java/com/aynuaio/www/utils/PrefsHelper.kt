@@ -156,7 +156,7 @@ object PrefsHelper {
         }
     }
 
-    fun clear() {
+    fun clear(clearUjing: Boolean = true) {
         com.aynuaio.www.api.NetworkModule.updateAuth("", "", "", "", "")
         com.aynuaio.www.data.ProjectAuthRepository.clear()
         try {
@@ -166,10 +166,12 @@ object PrefsHelper {
                 .remove("projectRoutingJson")
                 .remove("userStudentId")
                 .remove("walletBalance")
-                .remove("ujingToken")
-                .remove("ujingMobile")
-                .remove("ujingTokenSavedAt")
-                .remove("ujingOnboardingSkipped")
+            if (clearUjing) {
+                editor.remove("ujingToken")
+                    .remove("ujingMobile")
+                    .remove("ujingTokenSavedAt")
+                    .remove("ujingOnboardingSkipped")
+            }
             prefs.all.keys
                 .filter { it.startsWith("billCache_") }
                 .forEach { editor.remove(it) }

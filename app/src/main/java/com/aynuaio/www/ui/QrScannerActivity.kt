@@ -1,11 +1,16 @@
 package com.aynuaio.www.ui
 
+import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -37,16 +42,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -57,6 +61,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
@@ -147,41 +153,80 @@ private fun QrScannerScreen(
     onManualInput: () -> Unit,
     onScanned: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val scanBoxSize = 252.dp
     val scanFramePx = remember(density) { with(density) { (scanBoxSize * 1.35f).roundToPx() } }
 
+    fun checkCameraGranted(): Boolean = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.CAMERA
+    ) == PackageManager.PERMISSION_GRANTED
+
+    var hasCameraPermission by remember { mutableStateOf(checkCameraGranted()) }
+    var permissionRequestedOnce by remember { mutableStateOf(false) }
     var torchOn by remember { mutableStateOf(false) }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var barcodeViewRef by remember { mutableStateOf<BarcodeView?>(null) }
 
-    DisposableEffect(lifecycle, barcodeViewRef) {
-        val view = barcodeViewRef ?: return@DisposableEffect onDispose {}
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        permissionRequestedOnce = true
+        hasCameraPermission = granted
+        if (granted) cameraError = null
+    }
+
+    fun openAppSettings() {
+        runCatching {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }
+    }
+
+    // 首次进入无权限时主动触发一次系统授权请求（如进程重建或外部撤销后恢复）
+    LaunchedEffect(Unit) {
+        if (!hasCameraPermission && !permissionRequestedOnce) {
+            permissionRequestedOnce = true
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    DisposableEffect(lifecycle, barcodeViewRef, hasCameraPermission) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
-                    cameraError = null
-                    view.resume()
+                    val granted = checkCameraGranted()
+                    hasCameraPermission = granted
+                    if (granted) {
+                        cameraError = null
+                        barcodeViewRef?.resume()
+                    } else {
+                        barcodeViewRef?.pause()
+                    }
                 }
                 Lifecycle.Event.ON_PAUSE -> {
                     if (torchOn) {
                         torchOn = false
-                        runCatching { view.setTorch(false) }
+                        runCatching { barcodeViewRef?.setTorch(false) }
                     }
-                    view.pause()
+                    barcodeViewRef?.pause()
                 }
                 else -> Unit
             }
         }
         lifecycle.addObserver(observer)
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            view.resume()
+        if (hasCameraPermission && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            barcodeViewRef?.resume()
         }
         onDispose {
             lifecycle.removeObserver(observer)
-            runCatching { view.setTorch(false) }
-            view.pause()
+            runCatching { barcodeViewRef?.setTorch(false) }
+            barcodeViewRef?.pause()
         }
     }
 
@@ -190,44 +235,61 @@ private fun QrScannerScreen(
             .fillMaxSize()
             .background(Color(0xFF0B111C))
     ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { context ->
-                BarcodeView(context).apply {
-                    decoderFactory = DefaultDecoderFactory(listOf(BarcodeFormat.QR_CODE))
-                    cameraSettings = CameraSettings().apply {
-                        isAutoFocusEnabled = true
-                        focusMode = CameraSettings.FocusMode.CONTINUOUS
-                    }
-                    framingRectSize = ZxingSize(scanFramePx, scanFramePx)
-                    addStateListener(object : CameraPreview.StateListener {
-                        override fun previewSized() = Unit
-                        override fun previewStarted() {
-                            cameraError = null
+        if (hasCameraPermission) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    BarcodeView(ctx).apply {
+                        decoderFactory = DefaultDecoderFactory(listOf(BarcodeFormat.QR_CODE))
+                        cameraSettings = CameraSettings().apply {
+                            isAutoFocusEnabled = true
+                            focusMode = CameraSettings.FocusMode.CONTINUOUS
                         }
-                        override fun previewStopped() = Unit
-                        override fun cameraError(error: Exception?) {
-                            cameraError = "无法启动相机"
-                        }
-                        override fun cameraClosed() = Unit
-                    })
-                    decodeSingle(object : BarcodeCallback {
-                        override fun barcodeResult(result: BarcodeResult?) {
-                            val text = result?.text?.trim()
-                            if (!text.isNullOrEmpty()) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onScanned(text)
+                        framingRectSize = ZxingSize(scanFramePx, scanFramePx)
+                        addStateListener(object : CameraPreview.StateListener {
+                            override fun previewSized() = Unit
+                            override fun previewStarted() {
+                                cameraError = null
                             }
-                        }
+                            override fun previewStopped() = Unit
+                            override fun cameraError(error: Exception?) {
+                                cameraError = "无法启动相机"
+                            }
+                            override fun cameraClosed() = Unit
+                        })
+                        decodeSingle(object : BarcodeCallback {
+                            override fun barcodeResult(result: BarcodeResult?) {
+                                val text = result?.text?.trim()
+                                if (!text.isNullOrEmpty()) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onScanned(text)
+                                }
+                            }
 
-                        override fun possibleResultPoints(resultPoints: List<ResultPoint>?) = Unit
-                    })
-                    barcodeViewRef = this
+                            override fun possibleResultPoints(resultPoints: List<ResultPoint>?) = Unit
+                        })
+                        barcodeViewRef = this
+                    }
                 }
-            }
-        )
+            )
+        }
 
-        if (cameraError == null) {
+        if (!hasCameraPermission) {
+            val activity = context as? ComponentActivity
+            val permanentlyDenied = permissionRequestedOnce && activity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
+            CameraPermissionCard(
+                permanentlyDenied = permanentlyDenied,
+                onRequestPermission = {
+                    if (permanentlyDenied) openAppSettings()
+                    else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                },
+                onManualInput = onManualInput,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 28.dp)
+            )
+        } else if (cameraError == null) {
             ScannerOverlay(
                 scanBoxSize = scanBoxSize,
                 accentColor = LaundryDarkAccent
@@ -281,7 +343,7 @@ private fun QrScannerScreen(
         }
 
         // 底部液态玻璃悬浮胶囊操作栏
-        if (cameraError == null) {
+        if (hasCameraPermission && cameraError == null) {
             ScannerBottomCapsule(
                 hasFlash = hasFlash,
                 torchOn = torchOn,
@@ -306,36 +368,25 @@ private fun ScannerOverlay(
     scanBoxSize: Dp,
     accentColor: Color
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "QrScanBeam")
-    val beamProgress by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "QrScanBeamProgress"
-    )
-
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val boxPx = with(density) { scanBoxSize.toPx() }
-        val cornerPx = with(density) { 24.dp.toPx() }
+        val cornerDp = 24.dp
+        val cornerPx = with(density) { cornerDp.toPx() }
         val bracketStrokePx = with(density) { 3.5.dp.toPx() }
         val bracketArmPx = with(density) { 26.dp.toPx() }
         val borderStrokePx = with(density) { 1.dp.toPx() }
-        val beamHeightPx = with(density) { 44.dp.toPx() }
         val verticalBias = 0.44f
 
         val boxTopDp = with(density) {
             ((constraints.maxHeight - boxPx) * verticalBias).coerceAtLeast(0f).toDp()
         }
+        val boxLeftDp = with(density) {
+            ((constraints.maxWidth - boxPx) / 2f).coerceAtLeast(0f).toDp()
+        }
 
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-        ) {
+        // 静态遮罩与取景框：使用 ClipOp.Difference 直接裁切圆角镂空，无需 Offscreen 离屏缓冲，且不随扫描动画每帧重绘
+        Canvas(modifier = Modifier.fillMaxSize()) {
             val left = (size.width - boxPx) / 2f
             val top = ((size.height - boxPx) * verticalBias).coerceAtLeast(0f)
             val right = left + boxPx
@@ -344,38 +395,12 @@ private fun ScannerOverlay(
             val roundRect = RoundRect(boxRect, CornerRadius(cornerPx, cornerPx))
             val cutoutPath = Path().apply { addRoundRect(roundRect) }
 
-            // 1. 柔和暗色遮罩
-            drawRect(color = Color(0x8F0B111C))
-
-            // 2. 圆角透明取景镂空
-            drawRoundRect(
-                color = Color.Transparent,
-                topLeft = Offset(left, top),
-                size = Size(boxPx, boxPx),
-                cornerRadius = CornerRadius(cornerPx, cornerPx),
-                blendMode = BlendMode.Clear
-            )
-
-            // 3. 取景框内循环扫描光带
-            clipPath(cutoutPath) {
-                val beamTop = top - beamHeightPx + (boxPx + beamHeightPx) * beamProgress
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.Transparent,
-                            0.72f to accentColor.copy(alpha = 0.24f),
-                            0.94f to accentColor.copy(alpha = 0.72f),
-                            1.0f to accentColor
-                        ),
-                        startY = beamTop,
-                        endY = beamTop + beamHeightPx
-                    ),
-                    topLeft = Offset(left, beamTop),
-                    size = Size(boxPx, beamHeightPx)
-                )
+            // 1. 柔和暗色遮罩（排除圆角取景框）
+            clipPath(cutoutPath, clipOp = ClipOp.Difference) {
+                drawRect(color = Color(0x8F0B111C))
             }
 
-            // 4. 极细玻璃边框
+            // 2. 极细玻璃边框
             drawRoundRect(
                 color = Color.White.copy(alpha = 0.24f),
                 topLeft = Offset(left, top),
@@ -384,7 +409,7 @@ private fun ScannerOverlay(
                 style = Stroke(width = borderStrokePx)
             )
 
-            // 5. 洗衣绿四角圆弧折角标
+            // 3. 洗衣绿四角圆弧折角标
             val r = cornerPx
             val d = r * 2f
             val arm = bracketArmPx
@@ -436,6 +461,15 @@ private fun ScannerOverlay(
             )
         }
 
+        // 动态扫描光带隔离在取景框大小的独立 Canvas 中，避免全屏每帧重绘
+        ScannerBeamOverlay(
+            accentColor = accentColor,
+            modifier = Modifier
+                .offset(x = boxLeftDp, y = boxTopDp)
+                .size(scanBoxSize)
+                .clip(RoundedCornerShape(cornerDp))
+        )
+
         Text(
             text = "对准洗衣机二维码",
             color = Color.White.copy(alpha = 0.88f),
@@ -445,6 +479,41 @@ private fun ScannerOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = boxTopDp + scanBoxSize + 20.dp)
+        )
+    }
+}
+
+@Composable
+private fun ScannerBeamOverlay(
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "QrScanBeam")
+    val beamProgress by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "QrScanBeamProgress"
+    )
+    val beamHeightPx = with(LocalDensity.current) { 44.dp.toPx() }
+    Canvas(modifier = modifier) {
+        val beamTop = -beamHeightPx + (size.height + beamHeightPx) * beamProgress
+        drawRect(
+            brush = Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.0f to Color.Transparent,
+                    0.72f to accentColor.copy(alpha = 0.24f),
+                    0.94f to accentColor.copy(alpha = 0.72f),
+                    1.0f to accentColor
+                ),
+                startY = beamTop,
+                endY = beamTop + beamHeightPx
+            ),
+            topLeft = Offset(0f, beamTop),
+            size = Size(size.width, beamHeightPx)
         )
     }
 }
@@ -528,6 +597,67 @@ private fun ScannerCapsuleAction(
             maxLines = 1,
             softWrap = false
         )
+    }
+}
+
+@Composable
+private fun CameraPermissionCard(
+    permanentlyDenied: Boolean,
+    onRequestPermission: () -> Unit,
+    onManualInput: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = Color(0xE6161B22),
+        border = BorderStroke(0.8.dp, Color(0x28FFFFFF))
+    ) {
+        Column(
+            modifier = Modifier.padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "需要相机权限才能扫码",
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = if (permanentlyDenied) "请在系统设置中开启相机权限，或直接手动输入二维码链接"
+                else "请授予相机权限以扫描洗衣机二维码",
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onManualInput,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, Color(0x38FFFFFF))
+                ) {
+                    Text("手动输入", color = Color.White)
+                }
+                Button(
+                    onClick = onRequestPermission,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LaundryDarkAccent)
+                ) {
+                    Text(
+                        if (permanentlyDenied) "去设置" else "授予权限",
+                        color = Color(0xFF052E16),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
     }
 }
 

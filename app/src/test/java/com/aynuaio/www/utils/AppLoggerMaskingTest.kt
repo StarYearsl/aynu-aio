@@ -107,4 +107,25 @@ class AppLoggerMaskingTest {
         assertFalse(line.contains("654321"))
         assertFalse(line.contains("jwt_secret"))
     }
+
+    @Test
+    fun `payment and signature fields including ampersand orderInfo are masked`() {
+        val line = masked(
+            "{\"orderInfo\":\"app_id=2021&biz_content=secret_biz&sign=rsa_sig_123\"," +
+                "\"payInfo\":\"alipays://pay?a=1&b=2\",\"signature\":\"hmac_val\",\"sign\":\"s99\"," +
+                "\"authorization\":\"Basic dXNlcjpwYXNz\",\"assign\":\"keep_me\"}"
+        )
+        assertTrue(line.contains("orderInfo=***"))
+        assertTrue(line.contains("payInfo=***"))
+        assertTrue(line.contains("signature=***"))
+        assertTrue(line.contains("sign=***"))
+        assertTrue(line.contains("authorization=***"))
+        assertTrue(line.contains("keep_me"))
+        assertFalse(line.contains("secret_biz"))
+        assertFalse(line.contains("rsa_sig_123"))
+        assertFalse(line.contains("alipays://pay"))
+        assertFalse(line.contains("hmac_val"))
+        assertFalse(line.contains("s99"))
+        assertFalse(line.contains("dXNlcjpwYXNz"))
+    }
 }

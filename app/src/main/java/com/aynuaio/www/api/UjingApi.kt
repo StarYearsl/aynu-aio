@@ -11,6 +11,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -63,15 +64,22 @@ object UjingApi {
         "Authorization" to "Bearer $token"
     )
 
-    private val SENSITIVE_QUERY_KEYS = setOf("mobile", "captcha", "token", "signature", "sig", "sessionId")
+    private val SENSITIVE_QUERY_KEYS = setOf(
+        "mobile", "captcha", "token", "signature", "sig", "sign",
+        "sessionid", "authorization", "orderinfo", "payinfo"
+    )
+    private val REDACTED_BODY_PATHS = setOf("/api/v1/payment/arguments", "/api/v1/login")
 
-    private fun formatSafeQuery(query: Map<String, String>?): String {
+    internal fun formatSafeQuery(query: Map<String, String>?): String {
         if (query.isNullOrEmpty()) return ""
         val joined = query.entries.joinToString("&") { (k, v) ->
-            if (k in SENSITIVE_QUERY_KEYS) "$k=***" else "$k=$v"
+            if (k.lowercase(Locale.ROOT) in SENSITIVE_QUERY_KEYS) "$k=***" else "$k=$v"
         }
         return " ?$joined"
     }
+
+    private fun safeErrorBodySnippet(path: String, text: String): String =
+        if (path in REDACTED_BODY_PATHS) "(redacted)" else text.take(400)
 
     private fun request(
         method: String,
@@ -120,21 +128,21 @@ object UjingApi {
                     val msg = json?.optStringOrNull("message")
                         ?: json?.optStringOrNull("msg")
                         ?: "U净登录已过期，请重新登录"
-                    AppLogger.w("UJING ERR HTTP 401 $method $path body=${text.take(300)}")
+                    AppLogger.w("UJING ERR HTTP 401 $method $path body=${safeErrorBodySnippet(path, text)}")
                     throw UjingApiException(401, msg)
                 }
                 if (json == null) {
-                    AppLogger.w("UJING ERR HTTP ${resp.code} $method $path${formatSafeQuery(query)} body=${text.take(400)}")
+                    AppLogger.w("UJING ERR HTTP ${resp.code} $method $path${formatSafeQuery(query)} body=${safeErrorBodySnippet(path, text)}")
                     throw UjingApiException(resp.code, "U净服务返回了无法解析的响应 (HTTP ${resp.code})")
                 }
                 val code = json.optIntOrNull("code") ?: if (resp.code in 200..299) -1 else resp.code
                 if (resp.code !in 200..299 || (code != 0 && code != 200)) {
                     val msg = json.optStringOrNull("message")
-                        ?: json.optStringOrNull("msg")
+                        ?: json?.optStringOrNull("msg")
                         ?: json.optStringOrNull("error")
                         ?: json.optStringOrNull("reason")
                         ?: "U净接口错误 (HTTP ${resp.code}, code=$code)"
-                    AppLogger.w("UJING ERR HTTP ${resp.code} $method $path${formatSafeQuery(query)} body=${text.take(400)}")
+                    AppLogger.w("UJING ERR HTTP ${resp.code} $method $path${formatSafeQuery(query)} body=${safeErrorBodySnippet(path, text)}")
                     throw UjingApiException(if (resp.code !in 200..299) resp.code else code, msg)
                 }
                 return json
@@ -149,7 +157,22 @@ object UjingApi {
 
     private fun urlEncode(v: String): String = URLEncoder.encode(v, "UTF-8")
 
-    /** 发送短信验证码：新版 HMAC 签名端点优先，失败自动降级旧版。 */
+    /**
+     * 判断新版签名验证码接口失败后是否应降级旧版 `/api/v1/captcha`：
+     * 仅当新版端点不存在、服务端 5xx 或明确签名/协议失效时降级；
+     * 遇到限流、手机号格式错误等明确业务异常或本地网络异常时直接透传真实错误。
+     */
+    internal fun shouldFallbackLegacyCaptcha(error: Throwable): Boolean {
+        if (error !is UjingApiException) return false
+        if (error.code in setOf(404, 405, 410) || error.code in 500..599) return true
+        val msg = error.message.orEmpty()
+        return msg.contains("签名", ignoreCase = true) ||
+            msg.contains("signature", ignoreCase = true) ||
+            msg.contains("无法解析", ignoreCase = true) ||
+            msg.contains("not found", ignoreCase = true)
+    }
+
+    /** 发送短信验证码：新版 HMAC 签名端点优先，仅在端点/签名失效时降级旧版。 */
     fun sendCaptcha(mobile: String) {
         try {
             val nonce = randomNonce()
@@ -168,8 +191,9 @@ object UjingApi {
                 )
             )
             return
-        } catch (_: Exception) {
-            // 新版失败时自动降级旧版无签名接口
+        } catch (e: Exception) {
+            if (!shouldFallbackLegacyCaptcha(e)) throw e
+            AppLogger.w("UJING 新版验证码接口不可用，降级旧版接口: ${e.message}")
         }
         request(
             method = "GET",

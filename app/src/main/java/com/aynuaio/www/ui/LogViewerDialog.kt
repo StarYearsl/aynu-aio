@@ -171,8 +171,10 @@ fun exportLogs(context: Context) {
             AppLogger.w("没有可导出的日志")
             return
         }
-        // 写成临时文件再分享，避免把原始日志文件本身暴露出去
-        val tmp = File(context.cacheDir, "linyu_log_${System.currentTimeMillis()}.txt")
+        // 写成独立缓存子目录内的临时文件再分享，既不暴露 filesDir，也收窄 FileProvider 权限范围
+        val exportDir = File(context.cacheDir, "logs").apply { mkdirs() }
+        exportDir.listFiles()?.forEach { old -> runCatching { old.delete() } }
+        val tmp = File(exportDir, "aynu_aio_log_${System.currentTimeMillis()}.txt")
         tmp.writeText(lines.joinToString("\n"))
         shareFile(context, tmp)
     } catch (e: Exception) {

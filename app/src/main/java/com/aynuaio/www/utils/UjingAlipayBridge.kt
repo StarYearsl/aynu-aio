@@ -29,6 +29,46 @@ sealed interface AlipayPayResult {
 object UjingAlipayBridge {
 
     private const val ALIPAY_PACKAGE = "com.eg.android.AlipayGphone"
+    private val ALLOWED_INTENT_SCHEMES = setOf("alipays", "alipayqr", "https", "http")
+    private val ALIPAY_ONLY_SCHEMES = setOf("alipays", "alipayqr")
+
+    /**
+     * 校验 `intent://` URI 是否仅指向支付宝且不含危险 scheme（纯函数，可直接单测）。
+     * 运行时还会叠加 `CATEGORY_BROWSABLE` + 清除 `component`/`selector` + 锁定 `ALIPAY_PACKAGE`。
+     */
+    internal fun isSafeAlipayIntentUri(rawUri: String): Boolean {
+        val trimmed = rawUri.trim()
+        if (!trimmed.startsWith("intent://", ignoreCase = true)) return false
+        val markerIdx = trimmed.indexOf("#Intent;")
+        val endIdx = if (markerIdx >= 0) trimmed.indexOf(";end", markerIdx) else -1
+        if (markerIdx < 0 || endIdx < 0) return false
+        val fragment = trimmed.substring(markerIdx + "#Intent;".length, endIdx)
+        val tokens = fragment.split(';').filter { it.isNotEmpty() }
+
+        var pkg: String? = null
+        var scheme: String? = null
+        for (token in tokens) {
+            when {
+                token.equals("SEL", ignoreCase = true) -> return false
+                token.startsWith("package=", ignoreCase = true) -> {
+                    pkg = token.substringAfter('=').trim()
+                }
+                token.startsWith("scheme=", ignoreCase = true) -> {
+                    scheme = token.substringAfter('=').trim().lowercase()
+                }
+                token.startsWith("component=", ignoreCase = true) -> {
+                    // 拒绝显式指定内部或第三方任意 ComponentName 的重定向
+                    return false
+                }
+            }
+        }
+
+        if (scheme != null && scheme !in ALLOWED_INTENT_SCHEMES) return false
+        if (!pkg.isNullOrEmpty()) {
+            return pkg == ALIPAY_PACKAGE
+        }
+        return scheme != null && scheme in ALIPAY_ONLY_SCHEMES
+    }
 
     fun isAlipayInstalled(context: Context): Boolean = runCatching {
         context.packageManager.getPackageInfo(ALIPAY_PACKAGE, 0)
@@ -81,9 +121,20 @@ object UjingAlipayBridge {
         if (trimmed.isEmpty()) return false
 
         if (trimmed.startsWith("intent://", ignoreCase = true)) {
+            if (!isSafeAlipayIntentUri(trimmed)) {
+                AppLogger.w("ALIPAY_F2F 已拦截不安全的 intent:// URI")
+                return false
+            }
             val ok = runCatching {
-                val intent = Intent.parseUri(trimmed, Intent.URI_INTENT_SCHEME)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val intent = Intent.parseUri(trimmed, Intent.URI_INTENT_SCHEME).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    component = null
+                    selector = null
+                }
+                val pkg = intent.`package`
+                if (pkg != null && pkg != ALIPAY_PACKAGE) return@runCatching false
+                intent.setPackage(ALIPAY_PACKAGE)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
                 true
             }.getOrDefault(false)

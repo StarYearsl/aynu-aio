@@ -21,11 +21,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.coroutineContext
 
 /** APK 下载状态 */
@@ -74,7 +76,9 @@ object ApkUpdater {
     private var job: Job? = null
 
     /** 下载任务编号：只有编号匹配的回调才能写状态 */
-    private var attempt = 0
+    private val attempt = AtomicInteger(0)
+
+    private const val PROGRESS_THROTTLE_MS = 100L
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -106,7 +110,7 @@ object ApkUpdater {
         val app = context.applicationContext
 
         job?.cancel()
-        val myAttempt = ++attempt
+        val myAttempt = attempt.incrementAndGet()
         state = ApkDownloadState.Running(0, 0, -1)
 
         job = scope.launch {
@@ -116,24 +120,29 @@ object ApkUpdater {
                 val expectedSha256 = releaseTag
                     ?.takeIf { it.isNotBlank() }
                     ?.let { fetchExpectedSha256(it, fileName) }
-                val file = download(app, url, fileName, expectedSize, expectedSha256) { done, total ->
-                    if (myAttempt == attempt) {
-                        val pct = if (total > 0) ((done * 100) / total).toInt().coerceIn(0, 100) else -1
-                        state = ApkDownloadState.Running(done, total, pct)
+                val file = download(app, url, fileName, expectedSize, expectedSha256) { done, total, pct ->
+                    withContext(Dispatchers.Main.immediate) {
+                        if (myAttempt == attempt.get()) {
+                            state = ApkDownloadState.Running(done, total, pct)
+                        }
                     }
                 }
-                if (myAttempt == attempt) state = ApkDownloadState.Done(file)
+                withContext(Dispatchers.Main.immediate) {
+                    if (myAttempt == attempt.get()) state = ApkDownloadState.Done(file)
+                }
             } catch (e: CancellationException) {
                 // 用户主动取消：状态由 cancel() 负责，这里不能报失败
                 throw e
             } catch (e: Exception) {
-                if (myAttempt == attempt) state = ApkDownloadState.Failed(describe(e))
+                withContext(Dispatchers.Main.immediate) {
+                    if (myAttempt == attempt.get()) state = ApkDownloadState.Failed(describe(e))
+                }
             }
         }
     }
 
     fun cancel() {
-        attempt++        // 让在途任务的回调与收尾写入全部失效
+        attempt.incrementAndGet()        // 让在途任务的回调与收尾写入全部失效
         job?.cancel()
         job = null
         state = ApkDownloadState.Idle
@@ -152,7 +161,7 @@ object ApkUpdater {
         fileName: String,
         expectedSize: Long,
         expectedSha256: String?,
-        onProgress: (Long, Long) -> Unit
+        onProgress: suspend (Long, Long, Int) -> Unit
     ): File {
         // ⚠️ `fileName` 是 GitHub / Gitee Release 附件名，属于**远端可控输入**，
         // 不能直接拿去拼路径。`File(...).name` 会剥掉目录部分；
@@ -179,7 +188,7 @@ object ApkUpdater {
         val req = Request.Builder()
             .url(url)
             .header("Accept", "application/octet-stream")
-            .header("User-Agent", "LinYu-Android")
+            .header("User-Agent", "aynu-aio-Android")
             .build()
 
         val declaredLength: Long
@@ -193,13 +202,23 @@ object ApkUpdater {
                     body.byteStream().use { input ->
                         val buf = ByteArray(64 * 1024)
                         var done = 0L
+                        var lastPct = -2
+                        var lastEmitMs = 0L
                         while (true) {
                             coroutineContext.ensureActive()
                             val n = input.read(buf)
                             if (n < 0) break
                             out.write(buf, 0, n)
                             done += n
-                            onProgress(done, declaredLength)
+                            val pct = if (declaredLength > 0) ((done * 100) / declaredLength).toInt().coerceIn(0, 100) else -1
+                            val now = System.currentTimeMillis()
+                            val shouldEmit = (pct != lastPct && (now - lastEmitMs >= PROGRESS_THROTTLE_MS || pct == 100)) ||
+                                (declaredLength <= 0 && now - lastEmitMs >= PROGRESS_THROTTLE_MS)
+                            if (shouldEmit) {
+                                lastPct = pct
+                                lastEmitMs = now
+                                onProgress(done, declaredLength, pct)
+                            }
                         }
                     }
                 }
@@ -401,7 +420,7 @@ object ApkUpdater {
             }
         }
         return ApkInstallResult.Error(
-            "请手动前往：系统设置 → 应用管理 → 淋浴 → 允许安装未知应用"
+            "请手动前往：系统设置 → 应用管理 → 安师大杂烩 → 允许安装未知应用"
         )
     }
 

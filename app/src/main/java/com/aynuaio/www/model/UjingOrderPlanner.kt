@@ -17,7 +17,7 @@ data class UjingOrderSelection(
  * - 脱水程序不带投放液
  * - 切换程序必须重算默认投放液与附加参数
  * - status=3(缺液) / 4(异常) 禁止选择
- * - 强制投放液锁定默认档不可取消；双投放模式下两项可用时均必选
+ * - 强制投放液（isForceDetergent / isForceDisinfectant）锁定默认档不可取消；其余投放液默认不添加
  * - 干衣机 dryTime = 分钟 / 10；洗衣机不传 dryTime
  */
 object UjingOrderPlanner {

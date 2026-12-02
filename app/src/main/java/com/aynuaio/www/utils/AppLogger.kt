@@ -19,10 +19,10 @@ import java.util.Locale
  */
 object AppLogger {
 
-    private const val TAG = "LinYu"
+    private const val TAG = "AynuAio"
     private const val MAX_MEMORY_LOGS = 300
     private const val MAX_FILE_SIZE = 2 * 1024 * 1024L // 2MB
-    private const val LOG_FILE_NAME = "linyu_log.txt"
+    private const val LOG_FILE_NAME = "aynu_aio_log.txt"
 
     private val memoryLogs = ArrayDeque<String>()
     private val timeFmt = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss.SSS", Locale.getDefault())
@@ -96,13 +96,18 @@ object AppLogger {
         //
         // `useCode`（使用码）单独列出：它是能在物理键盘上开阀的凭证，属于该保护的。
         // `userId` / `accountId` 是账号标识，登录响应体会原样进日志，必须遮。
+        val sensitiveKeys =
+            "password|loginCode|secret|telPhone|telephone|mobile|smsCode|captcha|token|useCode|userId|accountId" +
+                "|signature|(?<![A-Za-z])sign|authorization|orderInfo|payInfo|(?<![A-Za-z])code"
         r = r.replace(Regex("(?i)Bearer\\s+[A-Za-z0-9._-]+")) { "Bearer ***" }
-        r = r.replace(
-            Regex(
-                "(?i)(password|loginCode|secret|telPhone|telephone|mobile|smsCode|captcha|token|useCode|userId|accountId" +
-                    "|(?<![A-Za-z])code)[\"']?\\s*[:=]\\s*[\"']?([^\"'&\\s,}]+)"
-            )
-        ) { m -> "${m.groupValues[1]}=***" }
+        // JSON 引号包裹值可能内含 & / = / 空格（如 orderInfo），需整段脱敏避免后半段泄露
+        r = r.replace(Regex("(?i)($sensitiveKeys)\"\\s*:\\s*\"([^\"]*)\"")) { m ->
+            "${m.groupValues[1]}=***"
+        }
+        // 避免覆盖已脱敏的 "Authorization: Bearer ***" 前缀
+        r = r.replace(Regex("(?i)($sensitiveKeys)[\"']?\\s*[:=]\\s*[\"']?(?!Bearer\\s+\\*\\*\\*)([^\"'&\\s,}]+)")) { m ->
+            "${m.groupValues[1]}=***"
+        }
         return r
     }
 

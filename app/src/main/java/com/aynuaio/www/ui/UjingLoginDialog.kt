@@ -69,6 +69,7 @@ fun UjingLoginDialog(
                         val digits = value.filter(Char::isDigit).take(11)
                         if (digits != phone) {
                             phone = digits
+                            captcha = ""
                             errorMsg = null
                         }
                     },

@@ -49,7 +49,7 @@ private suspend fun Call<ResponseBody>.awaitString(): String {
 }
 
 private fun <T> parse(json: String, dataClass: Class<T>): BaseResponse<T> {
-    val obj = JsonParser().parse(json).asJsonObject
+    val obj = JsonParser.parseString(json).asJsonObject
     val success = obj.get("success")?.asBoolean ?: false
     val errorCode = obj.get("errorCode")?.asInt ?: 0
     val errorMessage = obj.get("errorMessage")?.let { if (it.isJsonNull) null else it.asString }
@@ -66,7 +66,7 @@ private fun <T> parseList(
     elementClass: Class<T>,
     include: (JsonElement) -> Boolean = { true }
 ): BaseResponse<List<T>> {
-    val obj = JsonParser().parse(json).asJsonObject
+    val obj = JsonParser.parseString(json).asJsonObject
     val success = obj.get("success")?.asBoolean ?: false
     val errorCode = obj.get("errorCode")?.asInt ?: 0
     val errorMessage = obj.get("errorMessage")?.let { if (it.isJsonNull) null else it.asString }
@@ -190,7 +190,7 @@ suspend fun QzxyService.requestDeductSafe(
     auth: Map<String, String>,
     deductType: Int = DEDUCT_TYPE
 ): BaseResponse<Unit> {
-    val body = Gson().toJson(
+    val body = gson.toJson(
         mapOf(
             "deductType" to deductType,
             "consumeDate" to consumeDate,

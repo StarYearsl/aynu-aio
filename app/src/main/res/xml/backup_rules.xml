@@ -9,4 +9,5 @@
     -->
     <exclude domain="sharedpref" path="linyu_prefs_plain.xml" />
     <exclude domain="file" path="linyu_log.txt" />
+    <exclude domain="file" path="aynu_aio_log.txt" />
 </full-backup-content>

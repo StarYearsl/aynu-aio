@@ -35,6 +35,7 @@ import com.aynuaio.www.model.UjingScanInfo
 import com.aynuaio.www.model.UjingStatusResolver
 import com.aynuaio.www.model.UjingWashModel
 import com.aynuaio.www.model.friendlyWasherName
+import com.aynuaio.www.model.matchWasher
 import com.aynuaio.www.utils.AlipayPayResult
 import com.aynuaio.www.utils.AppLogger
 import com.aynuaio.www.utils.UjingAlipayBridge
@@ -63,14 +64,16 @@ class LaundryViewModel : ViewModel() {
     private var sessionJob = SupervisorJob(viewModelScope.coroutineContext[Job])
     private fun sessionScope() = CoroutineScope(viewModelScope.coroutineContext + sessionJob)
 
-    // ── U净账号状态 ──
-    var ujingLoggedIn by mutableStateOf(UjingRepository.hasValidSession())
+    // ── U净账号状态（通过 init -> Dispatchers.IO 异步加载，避免冷启动首帧主线程解密与 JSON 解析） ──
+    var storageLoaded by mutableStateOf(false)
         private set
-    var ujingMobile by mutableStateOf(UjingRepository.currentSession()?.mobile.orEmpty())
+    var ujingLoggedIn by mutableStateOf(false)
+        private set
+    var ujingMobile by mutableStateOf("")
         private set
 
     // ── 常用洗衣机 ──
-    var devices by mutableStateOf(UjingRepository.loadDevices())
+    var devices by mutableStateOf<List<SavedWasher>>(emptyList())
         private set
     var refreshingAll by mutableStateOf(false)
         private set
@@ -125,6 +128,8 @@ class LaundryViewModel : ViewModel() {
             val coupons: List<UjingCoupon>,
             val selectedCoupon: UjingCoupon?,
             val deadlineMs: Long,
+            val activeChannel: String? = null,
+            val activeOrderNo: String? = null,
             val paying: Boolean = false,
             val polling: Boolean = false,
             val cancelling: Boolean = false,
@@ -156,11 +161,18 @@ class LaundryViewModel : ViewModel() {
         private set
     private var orderFlowJob: Job? = null
     private var detailPollJob: Job? = null
+    private var paymentPoller: UjingPaymentPoller? = null
     var controllingOrderIds by mutableStateOf<Set<Long>>(emptySet())
         private set
 
+    init {
+        syncFromStorageAsync()
+    }
+
     override fun onCleared() {
         super.onCleared()
+        paymentPoller?.close()
+        paymentPoller = null
         sessionJob.cancel()
     }
 
@@ -173,9 +185,10 @@ class LaundryViewModel : ViewModel() {
         if (ujingLoggedIn != logged) ujingLoggedIn = logged
         if (ujingMobile != mobile) ujingMobile = mobile
         if (devices != loaded) devices = loaded
+        storageLoaded = true
     }
 
-    /** 后台线程同步本地加密存储，避免切页时在主线程触发 AES 解密与 JSON 解析。 */
+    /** 后台线程同步本地加密存储，避免冷启动或切页时在主线程触发 AES 解密与 JSON 解析。 */
     fun syncFromStorageAsync() {
         sessionScope().launch {
             val (session, loaded) = withContext(Dispatchers.IO) {
@@ -186,6 +199,7 @@ class LaundryViewModel : ViewModel() {
             if (ujingLoggedIn != logged) ujingLoggedIn = logged
             if (ujingMobile != mobile) ujingMobile = mobile
             if (devices != loaded) devices = loaded
+            storageLoaded = true
         }
     }
 
@@ -232,11 +246,13 @@ class LaundryViewModel : ViewModel() {
         ordersError = null
         orderFlowJob?.cancel()
         orderFlowJob = null
+        paymentPoller?.close()
+        paymentPoller = null
         detailPollJob?.cancel()
         detailPollJob = null
         orderFlow = OrderFlowState.Idle
         controllingOrderIds = emptySet()
-        devices = UjingRepository.loadDevices()
+        syncFromStorageAsync()
     }
 
     private fun handleTokenExpired(onMessage: (String) -> Unit) {
@@ -312,7 +328,7 @@ class LaundryViewModel : ViewModel() {
                 return@launch
             }
 
-            val own = myOrders.matchWasher(scan?.deviceId, scan?.deviceNo)
+            val own = myOrders.matchWasher(scan?.deviceId, scan?.storeName, scan?.deviceNo)
             val live = UjingStatusResolver.resolve(scan, null, own, detail, now)
             val (updated, added) = UjingRepository.mergeScannedDevice(
                 existing = devices,
@@ -395,7 +411,11 @@ class LaundryViewModel : ViewModel() {
         try {
             val raw = withContext(Dispatchers.IO) { UjingApi.scanWasherCode(token, device.qrCode) }
             val scan = UjingScanInfo.from(raw)
-            val own = myOrders.matchWasher(scan.deviceId ?: device.deviceId, scan.deviceNo ?: device.deviceNo)
+            val own = myOrders.matchWasher(
+                deviceId = scan.deviceId ?: device.deviceId,
+                storeName = scan.storeName ?: device.storeName,
+                deviceNo = scan.deviceNo ?: device.deviceNo
+            )
             val oid = scan.orderId ?: 0L
             val detail = if (scan.createOrderEnabled != true && oid > 0L) {
                 withContext(Dispatchers.IO) {
@@ -526,7 +546,7 @@ class LaundryViewModel : ViewModel() {
         if (orders.isEmpty() || devices.isEmpty()) return
         var changed = false
         val updated = devices.map { d ->
-            val matched = orders.matchWasher(d.deviceId, d.deviceNo) ?: return@map d
+            val matched = orders.matchWasher(d.deviceId, d.storeName, d.deviceNo) ?: return@map d
             val endAt = matched.endAt(now)
             changed = true
             d.copy(
@@ -548,17 +568,13 @@ class LaundryViewModel : ViewModel() {
         }
     }
 
-    private fun List<UjingOrderBrief>.matchWasher(deviceId: String?, deviceNo: String?): UjingOrderBrief? =
-        firstOrNull {
-            (!deviceId.isNullOrBlank() && it.deviceId == deviceId) ||
-                (!deviceNo.isNullOrBlank() && it.deviceNo == deviceNo)
-        }
-
     // ── 下单 / 支付 / 启动全流程操作 ──
 
     fun dismissOrderFlow() {
         orderFlowJob?.cancel()
         orderFlowJob = null
+        paymentPoller?.close()
+        paymentPoller = null
         detailPollJob?.cancel()
         detailPollJob = null
         orderFlow = OrderFlowState.Idle
@@ -598,7 +614,17 @@ class LaundryViewModel : ViewModel() {
                 val now = System.currentTimeMillis()
                 val rawScan = withContext(Dispatchers.IO) { UjingApi.scanWasherCode(token, device.qrCode) }
                 val scan = UjingScanInfo.from(rawScan)
-                val live = UjingStatusResolver.resolve(scan, null, myOrders.matchWasher(scan.deviceId, scan.deviceNo), null, now)
+                val live = UjingStatusResolver.resolve(
+                    scan = scan,
+                    scanError = null,
+                    ownOrder = myOrders.matchWasher(
+                        deviceId = scan.deviceId ?: device.deviceId,
+                        storeName = scan.storeName ?: device.storeName,
+                        deviceNo = scan.deviceNo ?: device.deviceNo
+                    ),
+                    detailOrder = null,
+                    now = now
+                )
                 applyDeviceLive(device.id, live, scan)
 
                 if (scan.createOrderEnabled != true) {
@@ -798,7 +824,8 @@ class LaundryViewModel : ViewModel() {
         token: String,
         detail: UjingOrderDetail,
         preserveStartingSinceMs: Long?,
-        onMessage: (String) -> Unit
+        onMessage: (String) -> Unit,
+        initialError: String? = null
     ) {
         val startingSince = resolveStartingSinceMs(detail, preserveStartingSinceMs)
         val shouldPoll = UjingOrderActionPolicy.shouldPollDetail(detail.status)
@@ -806,7 +833,8 @@ class LaundryViewModel : ViewModel() {
         orderFlow = OrderFlowState.Running(
             detail = detail,
             startingSinceMs = startingSince,
-            autoPolling = shouldPoll
+            autoPolling = shouldPoll,
+            error = initialError
         )
         detailPollJob?.cancel()
         detailPollJob = null
@@ -1086,19 +1114,16 @@ class LaundryViewModel : ViewModel() {
         }
     }
 
-    /** 从外部支付（如支付宝当面付）返回前台时，立即核验一次当前订单支付状态。 */
-    fun checkCashierPaymentOnResume(onMessage: (String) -> Unit) {
+    /** 从外部支付（如支付宝当面付）返回前台时，唤醒单飞轮询协程立即核验一次，不再另起并发协程。 */
+    fun checkCashierPaymentOnResume(@Suppress("UNUSED_PARAMETER") onMessage: (String) -> Unit) {
         val state = orderFlow as? OrderFlowState.Cashier ?: return
         if (!state.polling) return
-        val token = UjingRepository.currentSession()?.token ?: return
-        val channel = state.selectedChannel?.channel.orEmpty()
-        sessionScope().launch {
-            val confirmed = checkOrderPaidOnce(token, state, channel, state.detail.orderNo, onMessage)
-            if (confirmed) {
-                orderFlowJob?.cancel()
-                orderFlowJob = null
-            }
-        }
+        paymentPoller?.wakeNow()
+    }
+
+    private fun isCashierStillActive(orderId: Long): Boolean {
+        val cur = orderFlow as? OrderFlowState.Cashier ?: return false
+        return cur.detail.orderId == orderId
     }
 
     private suspend fun checkOrderPaidOnce(
@@ -1110,6 +1135,7 @@ class LaundryViewModel : ViewModel() {
         checkDetailToo: Boolean = true
     ): Boolean {
         val orderId = cashierState.detail.orderId
+        if (!isCashierStillActive(orderId)) return false
         val statusStr = try {
             withContext(Dispatchers.IO) { UjingApi.lastPayStatus(token, orderId, orderNo) }
         } catch (e: CancellationException) {
@@ -1117,6 +1143,7 @@ class LaundryViewModel : ViewModel() {
         } catch (_: Exception) {
             null
         }
+        if (!isCashierStillActive(orderId)) return false
         if (statusStr == "3") {
             if (channel.isNotBlank()) {
                 withContext(Dispatchers.IO) { UjingApi.payStatus(token, orderId, channel) }
@@ -1124,9 +1151,12 @@ class LaundryViewModel : ViewModel() {
             val updatedDetail = try {
                 val raw = withContext(Dispatchers.IO) { UjingApi.orderDetailStrict(token, orderId) }
                 UjingOrderDetail.from(raw, fallbackOrderId = orderId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 cashierState.detail.copy(status = 20, payFlag = 1)
             }
+            if (!isCashierStillActive(orderId)) return false
             val st = updatedDetail.status ?: 20
             if (st in setOf(21, 22, 24, 29, 30, 35, 40) || UjingOrderActionPolicy.isTerminal(st)) {
                 enterRunningState(token, updatedDetail, preserveStartingSinceMs = null, onMessage = onMessage)
@@ -1141,9 +1171,12 @@ class LaundryViewModel : ViewModel() {
             val detail = try {
                 val raw = withContext(Dispatchers.IO) { UjingApi.orderDetailStrict(token, orderId) }
                 UjingOrderDetail.from(raw, fallbackOrderId = orderId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 null
             }
+            if (!isCashierStillActive(orderId)) return false
             if (detail != null && (detail.payFlag == 1 || (detail.status ?: 0) >= 20)) {
                 val st = detail.status ?: 20
                 if (st in setOf(51, 53)) {
@@ -1153,6 +1186,7 @@ class LaundryViewModel : ViewModel() {
                 if (channel.isNotBlank()) {
                     withContext(Dispatchers.IO) { UjingApi.payStatus(token, orderId, channel) }
                 }
+                if (!isCashierStillActive(orderId)) return false
                 if (st in setOf(21, 22, 24, 29, 30, 35, 40) || UjingOrderActionPolicy.isTerminal(st)) {
                     enterRunningState(token, detail, preserveStartingSinceMs = null, onMessage = onMessage)
                 } else {
@@ -1174,24 +1208,41 @@ class LaundryViewModel : ViewModel() {
         onMessage: (String) -> Unit,
         initialDelayMs: Long = 0L
     ) {
-        orderFlow = cashierState.copy(paying = false, polling = true, error = null)
-        if (initialDelayMs > 0L) delay(initialDelayMs)
-        for (attempt in 0 until 60) {
-            if (!sessionScope().isActive) return
-            if (orderFlow !is OrderFlowState.Cashier) return
-            val done = checkOrderPaidOnce(
-                token = token,
-                cashierState = cashierState,
-                channel = channel,
-                orderNo = orderNo,
-                onMessage = onMessage,
-                checkDetailToo = (attempt % 2 == 1)
+        val orderId = cashierState.detail.orderId
+        val activeState = cashierState.copy(
+            activeChannel = channel,
+            activeOrderNo = orderNo,
+            paying = false,
+            polling = true,
+            error = null
+        )
+        orderFlow = activeState
+        paymentPoller?.close()
+        val poller = UjingPaymentPoller(initialDelayMs = initialDelayMs)
+        paymentPoller = poller
+        try {
+            val outcome = poller.run(
+                shouldContinue = { isCashierStillActive(orderId) },
+                checkOnce = { checkDetailToo ->
+                    checkOrderPaidOnce(
+                        token = token,
+                        cashierState = activeState,
+                        channel = channel,
+                        orderNo = orderNo,
+                        onMessage = onMessage,
+                        checkDetailToo = checkDetailToo
+                    )
+                }
             )
-            if (done) return
-            delay(if (attempt < 5) 2_000L else 3_000L)
-        }
-        if (orderFlow is OrderFlowState.Cashier) {
-            orderFlow = cashierState.copy(paying = false, polling = false, error = "支付结果确认超时，请刷新订单确认")
+            if (outcome == UjingPaymentPoller.Outcome.TIMED_OUT && isCashierStillActive(orderId)) {
+                val latest = orderFlow as? OrderFlowState.Cashier ?: activeState
+                orderFlow = latest.copy(paying = false, polling = false, error = "支付结果确认超时，请刷新订单确认")
+            }
+        } finally {
+            poller.close()
+            if (paymentPoller === poller) {
+                paymentPoller = null
+            }
         }
     }
 
@@ -1304,21 +1355,41 @@ class LaundryViewModel : ViewModel() {
                 } else {
                     val err = e.message ?: "取消订单失败"
                     onMessage(err)
-                    orderFlow = when (current) {
-                        is OrderFlowState.ReadyToStart -> current.copy(cancelling = false, error = err)
-                        is OrderFlowState.Running -> current.copy(busyAction = false, error = err)
-                        else -> OrderFlowState.Idle
-                    }
+                    recoverAfterCancelFailure(token, current, err, onMessage)
                 }
             } catch (e: Exception) {
                 val err = friendlyNetworkError(e)
                 onMessage(err)
-                orderFlow = when (current) {
-                    is OrderFlowState.ReadyToStart -> current.copy(cancelling = false, error = err)
-                    is OrderFlowState.Running -> current.copy(busyAction = false, error = err)
-                    else -> OrderFlowState.Idle
+                recoverAfterCancelFailure(token, current, err, onMessage)
+            }
+        }
+    }
+
+    /** 取消运行中订单失败后恢复状态：若仍需轮询则重启 detailPollJob，否则明确置 autoPolling = false，避免假轮询死锁。 */
+    private fun recoverAfterCancelFailure(
+        token: String,
+        previous: OrderFlowState,
+        errorMessage: String,
+        onMessage: (String) -> Unit
+    ) {
+        when (previous) {
+            is OrderFlowState.ReadyToStart -> {
+                orderFlow = previous.copy(cancelling = false, error = errorMessage)
+            }
+            is OrderFlowState.Running -> {
+                if (UjingOrderActionPolicy.shouldPollDetail(previous.detail.status)) {
+                    enterRunningState(
+                        token = token,
+                        detail = previous.detail,
+                        preserveStartingSinceMs = previous.startingSinceMs,
+                        onMessage = onMessage,
+                        initialError = errorMessage
+                    )
+                } else {
+                    orderFlow = previous.copy(busyAction = false, autoPolling = false, error = errorMessage)
                 }
             }
+            else -> orderFlow = OrderFlowState.Idle
         }
     }
 

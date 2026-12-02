@@ -179,6 +179,7 @@ class MainActivity : ComponentActivity() {
                                 when (tab) {
                                     0 -> LaundryScreen(
                                         viewModel = laundryViewModel,
+                                        isActive = (activeTab == 0),
                                         onToast = { mainViewModel.toastMessage = it }
                                     )
                                     1 -> WalletScreen(viewModel = mainViewModel)
@@ -235,11 +236,11 @@ class MainActivity : ComponentActivity() {
                                 Button(
                                     onClick = {
                                         showKickedDialog = false
-                                        mainViewModel.logout()
-                                        laundryViewModel.onAppLogout()
+                                        // 趣智校园被挤号仅清理趣智会话，保留独立的 U 净洗衣登录态
+                                        mainViewModel.logout(clearUjing = false)
                                         editingCards = false
                                         hasQzxyLogin = false
-                                        ujingOnboardingDone = false
+                                        ujingOnboardingDone = UjingRepository.hasValidSession() || PrefsHelper.ujingOnboardingSkipped
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("确定") }

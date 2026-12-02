@@ -55,7 +55,7 @@ private fun Context.findActivity(): Activity? {
 @Composable
 internal fun LaundryOrderFlowDialog(
     viewModel: LaundryViewModel,
-    nowMs: Long,
+    nowMsProvider: () -> Long,
     onToast: (String) -> Unit
 ) {
     val state = viewModel.orderFlow
@@ -164,7 +164,7 @@ internal fun LaundryOrderFlowDialog(
                 is LaundryViewModel.OrderFlowState.Running -> {
                     RunningContent(
                         state = state,
-                        nowMs = nowMs,
+                        nowMsProvider = nowMsProvider,
                         onClose = { if (!state.busyAction) viewModel.dismissOrderFlow() },
                         onRefresh = { viewModel.controlActiveOrder("refresh", onToast) },
                         onTogglePause = {
@@ -805,7 +805,7 @@ private fun ReadyToStartContent(
 @Composable
 private fun RunningContent(
     state: LaundryViewModel.OrderFlowState.Running,
-    nowMs: Long,
+    nowMsProvider: () -> Long,
     onClose: () -> Unit,
     onRefresh: () -> Unit,
     onTogglePause: () -> Unit,
@@ -813,6 +813,7 @@ private fun RunningContent(
     onCancelOrder: () -> Unit
 ) {
     val detail = state.detail
+    val nowMs = nowMsProvider()
     val statusLabel = when {
         detail.isPauseStatus == true -> "已暂停"
         !detail.statusRemark.isNullOrBlank() -> detail.statusRemark

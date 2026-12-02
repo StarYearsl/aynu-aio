@@ -6,10 +6,12 @@
         <!-- ⚠️ 明文回退文件（见 PrefsHelper.FILE_PLAIN）—— 最不该进备份的一份 -->
         <exclude domain="sharedpref" path="linyu_prefs_plain.xml" />
         <exclude domain="file" path="linyu_log.txt" />
+        <exclude domain="file" path="aynu_aio_log.txt" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="linyu_prefs.xml" />
         <exclude domain="sharedpref" path="linyu_prefs_plain.xml" />
         <exclude domain="file" path="linyu_log.txt" />
+        <exclude domain="file" path="aynu_aio_log.txt" />
     </device-transfer>
 </data-extraction-rules>

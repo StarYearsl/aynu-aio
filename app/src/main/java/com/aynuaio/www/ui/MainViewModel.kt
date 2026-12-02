@@ -132,7 +132,7 @@ class MainViewModel : ViewModel() {
         sessionJob.cancel()
     }
 
-    fun logout() {
+    fun logout(clearUjing: Boolean = true) {
         stopKickWatch()
         sessionJob.cancel()
         sessionJob = SupervisorJob(viewModelScope.coroutineContext[Job])
@@ -159,7 +159,7 @@ class MainViewModel : ViewModel() {
         unpaidBills = emptyList()
         deductingConsumeDate = null
         unpaidSeq++
-        PrefsHelper.clear()
+        PrefsHelper.clear(clearUjing = clearUjing)
     }
 
     // ── 挤号 ──

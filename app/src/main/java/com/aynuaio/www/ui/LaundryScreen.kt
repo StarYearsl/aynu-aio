@@ -37,6 +37,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.aynuaio.www.R
 import com.aynuaio.www.model.LaundryUiStatus
 import com.aynuaio.www.model.SavedWasher
@@ -44,6 +47,7 @@ import com.aynuaio.www.model.UjingDeviceTypes
 import com.aynuaio.www.model.UjingOrderActionPolicy
 import com.aynuaio.www.model.UjingOrderBrief
 import com.aynuaio.www.model.UjingOrderStatus
+import com.aynuaio.www.model.matchesOrder
 import com.aynuaio.www.ui.theme.AppColors
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -54,9 +58,11 @@ import java.util.Locale
 @Composable
 fun LaundryScreen(
     viewModel: LaundryViewModel,
+    isActive: Boolean = true,
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var showLoginDialog by remember { mutableStateOf(false) }
     var showManualInput by remember { mutableStateOf(false) }
     var actionTarget by remember { mutableStateOf<SavedWasher?>(null) }
@@ -75,21 +81,31 @@ fun LaundryScreen(
         }
     }
 
-    // 仅当有活跃倒计时时开启 1 秒本地时钟，无倒计时不消耗电量
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val hasActiveCountdown = remember(viewModel.devices, viewModel.myOrders, viewModel.orderFlow) {
-        val now = System.currentTimeMillis()
+    // 仅当当前 Tab 可见、App 处于前台（STARTED）且存在未到期倒计时时开启 1 秒时钟；
+    // 通过 nowMsProvider 下沉读取，避免每秒触发整个 LaundryScreen 顶层重组。
+    val nowMsState = remember { mutableLongStateOf(System.currentTimeMillis()) }
+    fun hasRemainingCountdown(now: Long): Boolean {
         val runningFlow = viewModel.orderFlow as? LaundryViewModel.OrderFlowState.Running
-        viewModel.devices.any { (it.lastEndAt ?: 0L) > now } ||
+        val startingNeedsTick = runningFlow?.detail?.status == 21 &&
+            (runningFlow.startingSinceMs == null ||
+                (now - runningFlow.startingSinceMs) < UjingOrderActionPolicy.STARTING_CANCEL_DELAY_MS)
+        return viewModel.devices.any { (it.lastEndAt ?: 0L) > now } ||
             viewModel.myOrders.any { (it.endAt() ?: 0L) > now } ||
             runningFlow?.detail?.endAt()?.let { it > now } == true ||
-            runningFlow?.detail?.status == 21
+            startingNeedsTick
     }
-    LaunchedEffect(hasActiveCountdown) {
-        if (!hasActiveCountdown) return@LaunchedEffect
-        while (true) {
-            nowMs = System.currentTimeMillis()
-            delay(1_000)
+    LaunchedEffect(isActive, lifecycleOwner, viewModel.devices, viewModel.myOrders, viewModel.orderFlow) {
+        if (!isActive) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val initialNow = System.currentTimeMillis()
+            nowMsState.longValue = initialNow
+            if (!hasRemainingCountdown(initialNow)) return@repeatOnLifecycle
+            while (true) {
+                delay(1_000)
+                val now = System.currentTimeMillis()
+                nowMsState.longValue = now
+                if (!hasRemainingCountdown(now)) break
+            }
         }
     }
 
@@ -206,7 +222,7 @@ fun LaundryScreen(
             Spacer(Modifier.height(16.dp))
 
             // ── U净未登录提示卡 ──
-            if (!viewModel.ujingLoggedIn) {
+            if (viewModel.storageLoaded && !viewModel.ujingLoggedIn) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
@@ -295,21 +311,25 @@ fun LaundryScreen(
             Spacer(Modifier.height(12.dp))
 
             if (viewModel.devices.isEmpty()) {
-                EmptyWasherCard(
-                    onScan = { startScan() },
-                    onManual = { showManualInput = true }
-                )
+                if (viewModel.storageLoaded) {
+                    EmptyWasherCard(
+                        onScan = { startScan() },
+                        onManual = { showManualInput = true }
+                    )
+                }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     viewModel.devices.forEach { device ->
-                        WasherDeviceCard(
-                            device = device,
-                            nowMs = nowMs,
-                            refreshing = device.id in viewModel.refreshingIds,
-                            onRefresh = { viewModel.refreshSingleDevice(device.id, onToast) },
-                            onOrder = { viewModel.openOrderFlowForDevice(device, onToast) },
-                            onOpenMenu = { actionTarget = device }
-                        )
+                        key(device.id) {
+                            WasherDeviceCard(
+                                device = device,
+                                nowMsProvider = { nowMsState.longValue },
+                                refreshing = device.id in viewModel.refreshingIds,
+                                onRefresh = { viewModel.refreshSingleDevice(device.id, onToast) },
+                                onOrder = { viewModel.openOrderFlowForDevice(device, onToast) },
+                                onOpenMenu = { actionTarget = device }
+                            )
+                        }
                     }
                 }
             }
@@ -467,24 +487,23 @@ fun LaundryScreen(
                 else -> {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         viewModel.myOrders.forEach { order ->
-                            val isSaved = viewModel.devices.any {
-                                (!order.deviceId.isNullOrBlank() && it.deviceId == order.deviceId) ||
-                                    (!order.deviceNo.isNullOrBlank() && it.deviceNo == order.deviceNo)
-                            }
-                            LaundryOrderCard(
-                                order = order,
-                                isSaved = isSaved,
-                                nowMs = nowMs,
-                                busy = order.orderId in viewModel.controllingOrderIds,
-                                onOpenFlow = { viewModel.openOrderFlowForExistingOrder(context, order.orderId, onToast) },
-                                onAction = { action ->
-                                    if (action == "cancel") {
-                                        pendingCancelOrderId = order.orderId
-                                    } else {
-                                        viewModel.controlOrderCard(order.orderId, action, onToast)
+                            key(order.orderId) {
+                                val isSaved = viewModel.devices.any { it.matchesOrder(order) }
+                                LaundryOrderCard(
+                                    order = order,
+                                    isSaved = isSaved,
+                                    nowMsProvider = { nowMsState.longValue },
+                                    busy = order.orderId in viewModel.controllingOrderIds,
+                                    onOpenFlow = { viewModel.openOrderFlowForExistingOrder(context, order.orderId, onToast) },
+                                    onAction = { action ->
+                                        if (action == "cancel") {
+                                            pendingCancelOrderId = order.orderId
+                                        } else {
+                                            viewModel.controlOrderCard(order.orderId, action, onToast)
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }
@@ -505,7 +524,7 @@ fun LaundryScreen(
     // ── 下单 / 支付 / 启动全流程面板 ──
     LaundryOrderFlowDialog(
         viewModel = viewModel,
-        nowMs = nowMs,
+        nowMsProvider = { nowMsState.longValue },
         onToast = onToast
     )
 
@@ -799,7 +818,7 @@ private fun EmptyWasherCard(
 @Composable
 private fun WasherDeviceCard(
     device: SavedWasher,
-    nowMs: Long,
+    nowMsProvider: () -> Long,
     refreshing: Boolean,
     onRefresh: () -> Unit,
     onOrder: () -> Unit,
@@ -866,13 +885,11 @@ private fun WasherDeviceCard(
 
             device.lastEndAt?.let { endAt ->
                 Spacer(Modifier.height(6.dp))
-                val remainText = formatCountdown(endAt, nowMs)
-                val finished = endAt <= nowMs
-                Text(
-                    remainText,
-                    fontSize = 13.sp,
+                CountdownText(
+                    endAt = endAt,
+                    nowMsProvider = nowMsProvider,
                     fontWeight = FontWeight.Medium,
-                    color = if (finished) AppColors.Accent else AppColors.Warning
+                    activeColor = AppColors.Warning
                 )
             }
 
@@ -948,7 +965,7 @@ private fun WasherDeviceCard(
 private fun LaundryOrderCard(
     order: UjingOrderBrief,
     isSaved: Boolean,
-    nowMs: Long,
+    nowMsProvider: () -> Long,
     busy: Boolean,
     onOpenFlow: () -> Unit,
     onAction: (String) -> Unit
@@ -1001,12 +1018,11 @@ private fun LaundryOrderCard(
             Text(statusText, fontSize = 12.sp, color = AppColors.TextSecondary)
             if (endAt != null) {
                 Spacer(Modifier.height(6.dp))
-                val finished = endAt <= nowMs
-                Text(
-                    formatCountdown(endAt, nowMs),
-                    fontSize = 13.sp,
+                CountdownText(
+                    endAt = endAt,
+                    nowMsProvider = nowMsProvider,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (finished) AppColors.Accent else AppColors.TextPrimary
+                    activeColor = AppColors.TextPrimary
                 )
             } else if (order.isPauseStatus == true) {
                 Spacer(Modifier.height(6.dp))
@@ -1118,6 +1134,23 @@ private fun formatTimeHm(ts: Long): String =
 
 private fun formatTimeHms(ts: Long): String =
     SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(ts))
+
+@Composable
+private fun CountdownText(
+    endAt: Long,
+    nowMsProvider: () -> Long,
+    fontWeight: FontWeight,
+    activeColor: Color
+) {
+    val nowMs = nowMsProvider()
+    val finished = endAt <= nowMs
+    Text(
+        text = formatCountdown(endAt, nowMs),
+        fontSize = 13.sp,
+        fontWeight = fontWeight,
+        color = if (finished) AppColors.Accent else activeColor
+    )
+}
 
 private fun formatCountdown(endAt: Long, nowMs: Long): String {
     if (endAt <= nowMs) return "可能已经洗完，请刷新确认"
