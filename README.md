@@ -3,7 +3,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Android-green.svg)](https://developer.android.com)
 [![Language](https://img.shields.io/badge/Language-Kotlin-blue.svg)](https://kotlinlang.org)
 [![UI](https://img.shields.io/badge/UI-Jetpack%20Compose-purple.svg)](https://developer.android.com/jetpack/compose)
-[![Version](https://img.shields.io/badge/Version-v26.12.21-orange.svg)](https://github.com/StarYearsl/aynu-aio/releases/latest)
+[![Version](https://img.shields.io/badge/Version-v26.12.30-orange.svg)](https://github.com/StarYearsl/aynu-aio/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](#-%E8%AE%B8%E5%8F%AF%E8%AF%81)
 
 > 仅支持 Android（Android 8.0+ / `arm64-v8a`），包名：`com.aynuaio.www`

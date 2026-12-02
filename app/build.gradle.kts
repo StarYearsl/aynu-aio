@@ -25,8 +25,8 @@ android {
         applicationId = "com.aynuaio.www"
         minSdk = 26
         targetSdk = 36
-        versionCode = 261221
-        versionName = "26.12.21"
+        versionCode = 261230
+        versionName = "26.12.30"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
