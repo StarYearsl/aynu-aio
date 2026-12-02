@@ -26,12 +26,14 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,6 +72,7 @@ fun SpendingTrendCard(
     loading: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val ioScope = rememberCoroutineScope()
     var range by remember {
         mutableStateOf(
             runCatching { TrendRange.valueOf(PrefsHelper.trendRange) }
@@ -83,9 +86,6 @@ fun SpendingTrendCard(
         )
     }
     var collapsed by remember { mutableStateOf(PrefsHelper.trendCollapsed) }
-    LaunchedEffect(range) { PrefsHelper.trendRange = range.name }
-    LaunchedEffect(chartType) { PrefsHelper.trendChartType = chartType.name }
-    LaunchedEffect(collapsed) { PrefsHelper.trendCollapsed = collapsed }
     var selectedIndex by remember(range) { mutableIntStateOf(-1) }
     val today = remember { LocalDate.now() }
     val summary = remember(bills, range, today) {
@@ -109,7 +109,11 @@ fun SpendingTrendCard(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            onClick = { collapsed = !collapsed }
+                            onClick = {
+                                val next = !collapsed
+                                collapsed = next
+                                ioScope.launch(Dispatchers.IO) { PrefsHelper.trendCollapsed = next }
+                            }
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -152,9 +156,16 @@ fun SpendingTrendCard(
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(6.dp))
-                        TrendRangeControl(range) { range = it }
+                        TrendRangeControl(range) { next ->
+                            range = next
+                            ioScope.launch(Dispatchers.IO) { PrefsHelper.trendRange = next.name }
+                        }
                         Spacer(Modifier.width(6.dp))
-                        TrendChartTypeToggle(chartType) { chartType = chartType.toggle() }
+                        TrendChartTypeToggle(chartType) {
+                            val next = chartType.toggle()
+                            chartType = next
+                            ioScope.launch(Dispatchers.IO) { PrefsHelper.trendChartType = next.name }
+                        }
                     }
                     TrendChart(summary.points, chartType, selectedIndex) { selectedIndex = it }
                     TrendAxisLabels(summary.points)

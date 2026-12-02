@@ -25,8 +25,8 @@ android {
         applicationId = "com.aynuaio.www"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 261220
+        versionName = "26.12.20"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -120,6 +120,7 @@ dependencies {
     implementation(libs.okhttp.logging)
     implementation(libs.security.crypto)
     implementation(libs.zxing.android.embedded)
+    implementation(libs.alipay.sdk)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

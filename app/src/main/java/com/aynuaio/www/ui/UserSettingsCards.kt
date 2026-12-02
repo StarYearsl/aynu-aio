@@ -25,8 +25,9 @@ import com.aynuaio.www.utils.PrefsHelper
  * 控制账单页「消费趋势」统计卡片（`SpendingTrendCard`）的显隐，不影响账单数据本身。
  */
 @Composable
-internal fun TrendToggleCard() {
-    var enabled by remember { mutableStateOf(PrefsHelper.trendEnabled) }
+internal fun TrendToggleCard(viewModel: MainViewModel? = null) {
+    var localEnabled by remember { mutableStateOf(PrefsHelper.trendEnabled) }
+    val enabled = viewModel?.trendEnabled ?: localEnabled
     BaseCard {
         Row(
             modifier = Modifier.fillMaxWidth().padding(20.dp),
@@ -45,7 +46,14 @@ internal fun TrendToggleCard() {
             Spacer(Modifier.width(12.dp))
             Switch(
                 checked = enabled,
-                onCheckedChange = { enabled = it; PrefsHelper.trendEnabled = it },
+                onCheckedChange = {
+                    if (viewModel != null) {
+                        viewModel.updateTrendEnabled(it)
+                    } else {
+                        localEnabled = it
+                        PrefsHelper.trendEnabled = it
+                    }
+                },
                 colors = SwitchDefaults.colors(checkedTrackColor = AppColors.Accent)
             )
         }

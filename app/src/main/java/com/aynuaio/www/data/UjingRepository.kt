@@ -1,6 +1,7 @@
 package com.aynuaio.www.data
 
 import com.aynuaio.www.api.forEachObj
+import com.aynuaio.www.api.optIntOrNull
 import com.aynuaio.www.api.optStringOrNull
 import com.aynuaio.www.model.LaundryDeviceLive
 import com.aynuaio.www.model.LaundryUiStatus
@@ -100,6 +101,7 @@ object UjingRepository {
         val pStoreId = program?.optStringOrNull("storeId")
         val pDeviceId = program?.optStringOrNull("deviceId")
         val pTypeName = program?.optStringOrNull("deviceTypeName")
+        val pModuleType = program?.optIntOrNull("moduleType")
 
         val fStoreName = scan?.storeName ?: pStoreName
         val fDeviceNo = scan?.deviceNo ?: pDeviceNo
@@ -133,6 +135,7 @@ object UjingRepository {
                 deviceTypeId = scan?.deviceTypeId ?: old.deviceTypeId,
                 deviceTypeName = fTypeName ?: old.deviceTypeName,
                 macAddress = scan?.macAddress ?: old.macAddress,
+                moduleType = scan?.moduleType ?: pModuleType ?: old.moduleType,
                 name = when {
                     old.customName -> old.name
                     autoName != null -> autoName
@@ -162,6 +165,7 @@ object UjingRepository {
                     deviceTypeId = scan?.deviceTypeId,
                     deviceTypeName = fTypeName,
                     macAddress = scan?.macAddress,
+                    moduleType = scan?.moduleType ?: pModuleType,
                     customName = false,
                     lastStatus = status.name,
                     lastLabel = label,

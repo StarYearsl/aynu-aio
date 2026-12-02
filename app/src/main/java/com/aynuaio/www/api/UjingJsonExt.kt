@@ -47,6 +47,17 @@ fun JsonObject.optLongOrNull(key: String): Long? {
     }
 }
 
+fun JsonObject.optDoubleOrNull(key: String): Double? {
+    val el = get(key) ?: return null
+    if (el.isJsonNull || !el.isJsonPrimitive) return null
+    val p = el.asJsonPrimitive
+    return when {
+        p.isNumber -> runCatching { p.asNumber.toDouble() }.getOrNull()
+        p.isString -> p.asString.trim().toDoubleOrNull()
+        else -> null
+    }
+}
+
 /** 宽容布尔：支持 true/false/0/1/"true"/"0.0"/null */
 fun JsonObject.optFlexibleBool(key: String): Boolean? {
     val el = get(key) ?: return null

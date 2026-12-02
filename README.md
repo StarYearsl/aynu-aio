@@ -3,7 +3,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Android-green.svg)](https://developer.android.com)
 [![Language](https://img.shields.io/badge/Language-Kotlin-blue.svg)](https://kotlinlang.org)
 [![UI](https://img.shields.io/badge/UI-Jetpack%20Compose-purple.svg)](https://developer.android.com/jetpack/compose)
-[![Version](https://img.shields.io/badge/Version-v1.1.0-orange.svg)](https://github.com/StarYearsl/aynu-aio/releases/latest)
+[![Version](https://img.shields.io/badge/Version-v26.12.20-orange.svg)](https://github.com/StarYearsl/aynu-aio/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](#-%E8%AE%B8%E5%8F%AF%E8%AF%81)
 
 > 仅支持 Android（Android 8.0+ / `arm64-v8a`），包名：`com.aynuaio.www`
@@ -16,9 +16,10 @@
 
 ### 🧺 洗衣（U净洗衣）
 
-- 📷 **常用洗衣机管理** — 支持扫码或手动输入 U净洗衣机二维码链接，自动收藏至常用列表，支持单台/全部/下拉刷新状态、重命名与移除
-- ⏱ **实时状态与倒计时** — 展示设备空闲/运行状态及剩余时间倒计时
-- 🧾 **我的订单** — 手动点击查询当前进行中的洗衣订单及实时进度
+- 📷 **常用洗衣机管理** — 支持竖屏扫码或手动输入 U净洗衣机二维码链接，自动收藏至常用列表，支持单台/全部/下拉刷新状态、重命名与移除
+- 🛒 **扫码下单与支付宝支付** — 空闲设备支持选程序、选投放液/附加参数（默认不加洗衣液、不加除菌液、不筒自洁，支持显式「不添加」）、提交订单并通过支付宝原生 SDK / 当面付完成支付
+- ⏱ **云端启动、取消与实时倒计时** — 纯联网机型支持云端启动、筒自洁、暂停/继续、启动中 15 秒解锁取消与重新启动；订单详情每 5 秒自动轮询并在运行中展示剩余时长倒计时
+- 🧾 **我的订单** — 手动点击查询当前进行中的洗衣订单，支持卡片快捷支付、启动、暂停/继续与二次确认取消
 
 ### 🚿 洗澡（趣智校园）
 

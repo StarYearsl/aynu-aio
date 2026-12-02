@@ -24,6 +24,10 @@ data class UjingSession(
 
 /** U净设备类型枚举 */
 object UjingDeviceTypes {
+    private val DRYER_TYPE_IDS = setOf(3, 6, 10, 13, 15)
+
+    fun isDryer(typeId: Int?): Boolean = typeId in DRYER_TYPE_IDS
+
     fun name(typeId: Int?, fallback: String? = null): String? {
         if (!fallback.isNullOrBlank()) return fallback
         return when (typeId) {
@@ -31,9 +35,15 @@ object UjingDeviceTypes {
             2 -> "滚筒洗衣机"
             3 -> "烘干机"
             4 -> "洗鞋机"
+            6 -> "大烘干机"
+            8 -> "OTT 波轮洗衣机"
             9 -> "滚筒洗衣机 10KG"
             10 -> "烘干机 9KG"
-            13 -> "烘干机 10KG"
+            11 -> "波轮洗衣机 6.5KG"
+            12 -> "滚筒洗衣机 10KG"
+            13 -> "干衣护理 10KG"
+            14 -> "滚筒洗衣机 13KG"
+            15 -> "烘干机 13KG"
             else -> null
         }
     }
@@ -87,6 +97,7 @@ data class UjingScanInfo(
     val storeName: String?,
     val deviceNo: String?,
     val online: Int?,
+    val moduleType: Int? = null,
     val createOrderEnabled: Boolean?,
     val reason: String?,
     val status: Int?,
@@ -103,6 +114,7 @@ data class UjingScanInfo(
             storeName = result.optStringOrNull("storeName"),
             deviceNo = result.optStringOrNull("deviceNo"),
             online = result.optIntOrNull("online"),
+            moduleType = result.optIntOrNull("moduleType"),
             createOrderEnabled = result.optFlexibleBool("createOrderEnabled"),
             reason = result.optStringOrNull("reason"),
             status = result.optIntOrNull("status"),
@@ -292,6 +304,7 @@ data class SavedWasher(
     val deviceTypeId: Int? = null,
     val deviceTypeName: String? = null,
     val macAddress: String? = null,
+    val moduleType: Int? = null,
     val customName: Boolean = false,
     val lastStatus: String? = null,
     val lastLabel: String? = null,
@@ -320,6 +333,7 @@ data class SavedWasher(
         deviceTypeId?.let { addProperty("deviceTypeId", it) }
         deviceTypeName?.let { addProperty("deviceTypeName", it) }
         macAddress?.let { addProperty("macAddress", it) }
+        moduleType?.let { addProperty("moduleType", it) }
         addProperty("customName", customName)
         lastStatus?.let { addProperty("lastStatus", it) }
         lastLabel?.let { addProperty("lastLabel", it) }
@@ -346,6 +360,7 @@ data class SavedWasher(
                 deviceTypeId = o.optIntOrNull("deviceTypeId"),
                 deviceTypeName = o.optStringOrNull("deviceTypeName"),
                 macAddress = o.optStringOrNull("macAddress"),
+                moduleType = o.optIntOrNull("moduleType"),
                 customName = o.optBooleanOrNull("customName") ?: false,
                 lastStatus = o.optStringOrNull("lastStatus"),
                 lastLabel = o.optStringOrNull("lastLabel"),

@@ -4,23 +4,19 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -38,6 +34,8 @@ import com.aynuaio.www.ui.ScreenCenteredAlertDialog
 import com.aynuaio.www.ui.UserScreen
 import com.aynuaio.www.ui.WalletScreen
 import com.aynuaio.www.ui.theme.CircularRevealThemeHost
+import com.aynuaio.www.ui.theme.PageAccent
+import com.aynuaio.www.ui.theme.PageAccentTheme
 import com.aynuaio.www.ui.theme.ThemeMode
 import com.aynuaio.www.ui.theme.resolvePageAccent
 import com.aynuaio.www.utils.AppLogger
@@ -172,49 +170,33 @@ class MainActivity : ComponentActivity() {
                         )
                     } else {
                         Box(modifier = Modifier.fillMaxSize()) {
-                            AnimatedContent(
-                                targetState = currentTab.coerceIn(0, 2),
-                                transitionSpec = {
-                                    val forward = targetState > initialState
-                                    val springSpec = spring<IntOffset>(dampingRatio = 0.78f, stiffness = 420f)
-                                    val fadeSpec = spring<Float>(stiffness = 420f)
-                                    (slideInHorizontally(
-                                        animationSpec = springSpec,
-                                        initialOffsetX = { fullWidth -> if (forward) fullWidth else -fullWidth }
-                                    ) + fadeIn(animationSpec = fadeSpec))
-                                        .togetherWith(
-                                            slideOutHorizontally(
-                                                animationSpec = springSpec,
-                                                targetOffsetX = { fullWidth -> if (forward) -fullWidth else fullWidth }
-                                            ) + fadeOut(animationSpec = fadeSpec)
-                                        )
-                                },
-                                label = "PageSpringTransition"
+                            val activeTab = currentTab.coerceIn(0, 2)
+                            KeepAliveTabHost(
+                                currentTab = activeTab,
+                                lastServiceTab = lastServiceTab,
+                                tabTitleCenters = tabTitleCenters
                             ) { tab ->
-                                CompositionLocalProvider(LocalToastPageTitleCenter provides { center ->
-                                    tabTitleCenters[tab] = center
-                                }) {
-                                    when (tab) {
-                                        0 -> LaundryScreen(
-                                            viewModel = laundryViewModel,
-                                            onToast = { mainViewModel.toastMessage = it }
-                                        )
-                                        1 -> WalletScreen(viewModel = mainViewModel)
-                                        else -> UserScreen(
-                                            phone = mainViewModel.phone,
-                                            viewModel = mainViewModel,
-                                            laundryViewModel = laundryViewModel,
-                                            onLogout = { showLogoutConfirm = true },
-                                            onSettingsVisibilityChanged = { userSettingsVisible = it },
-                                            editMode = editingCards,
-                                            onEditModeChange = { editingCards = it }
-                                        )
-                                    }
+                                when (tab) {
+                                    0 -> LaundryScreen(
+                                        viewModel = laundryViewModel,
+                                        onToast = { mainViewModel.toastMessage = it }
+                                    )
+                                    1 -> WalletScreen(viewModel = mainViewModel)
+                                    else -> UserScreen(
+                                        phone = mainViewModel.phone,
+                                        viewModel = mainViewModel,
+                                        laundryViewModel = laundryViewModel,
+                                        onLogout = { showLogoutConfirm = true },
+                                        onSettingsVisibilityChanged = { userSettingsVisible = it },
+                                        editMode = editingCards,
+                                        onEditModeChange = { editingCards = it },
+                                        isActive = (activeTab == 2)
+                                    )
                                 }
                             }
-                            if (!userSettingsVisible) {
+                            if (!(activeTab == 2 && userSettingsVisible)) {
                                 FloatingPillNavBar(
-                                    currentTab = currentTab.coerceIn(0, 2),
+                                    currentTab = activeTab,
                                     onTabSelected = { selectTab(it) },
                                     modifier = Modifier.align(Alignment.BottomCenter)
                                 )
@@ -314,6 +296,94 @@ class MainActivity : ComponentActivity() {
         }
         androidx.core.view.WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = !isDarkMode
+        }
+    }
+}
+
+/**
+ * 懒挂载 + 常驻保活的三页容器：
+ * - 首次访问某个 Tab 才挂载，之后常驻内存，切换时不销毁重建、不重跑 LaunchedEffect；
+ * - 切换动画纯 GPU `graphicsLayer` 驱动，动画全程不触发子页面重组；
+ * - 每个页面绑定独立静态 [PageAccentTheme]，消除绿/蓝主题切换引起的全树每帧重组。
+ */
+@Composable
+private fun KeepAliveTabHost(
+    currentTab: Int,
+    lastServiceTab: Int,
+    tabTitleCenters: MutableMap<Int, Float>,
+    content: @Composable (Int) -> Unit
+) {
+    val mountedTabs = remember { mutableStateMapOf<Int, Boolean>() }
+    if (mountedTabs[currentTab] != true) {
+        mountedTabs[currentTab] = true
+    }
+
+    var settledTab by remember { mutableIntStateOf(currentTab) }
+    var leavingTab by remember { mutableIntStateOf(-1) }
+    val progress = remember { Animatable(1f) }
+
+    LaunchedEffect(currentTab) {
+        if (currentTab != settledTab) {
+            leavingTab = settledTab
+            settledTab = currentTab
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = 500f)
+            )
+            leavingTab = -1
+        }
+    }
+
+    val forward = if (leavingTab >= 0) settledTab > leavingTab else true
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        for (tab in 0..2) {
+            if (mountedTabs[tab] != true) continue
+            key(tab) {
+                val isEntering = tab == settledTab
+                val isLeaving = tab == leavingTab && leavingTab != settledTab
+                val visible = isEntering || isLeaving
+                val pageAccent = when (tab) {
+                    0 -> PageAccent.GREEN
+                    1 -> PageAccent.BLUE
+                    else -> if (lastServiceTab == 1) PageAccent.BLUE else PageAccent.GREEN
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .layout { measurable, constraints ->
+                            if (!visible) {
+                                layout(0, 0) {}
+                            } else {
+                                val placeable = measurable.measure(constraints)
+                                layout(placeable.width, placeable.height) {
+                                    placeable.place(0, 0)
+                                }
+                            }
+                        }
+                        .graphicsLayer {
+                            val p = progress.value
+                            if (isEntering) {
+                                translationX = (if (forward) 1f else -1f) * (1f - p) * size.width * 0.16f
+                                alpha = p.coerceIn(0f, 1f)
+                            } else if (isLeaving) {
+                                translationX = (if (forward) -1f else 1f) * p * size.width * 0.16f
+                                alpha = (1f - p).coerceIn(0f, 1f)
+                            }
+                        }
+                ) {
+                    PageAccentTheme(pageAccent = pageAccent) {
+                        CompositionLocalProvider(
+                            LocalToastPageTitleCenter provides { center ->
+                                tabTitleCenters[tab] = center
+                            }
+                        ) {
+                            content(tab)
+                        }
+                    }
+                }
+            }
         }
     }
 }

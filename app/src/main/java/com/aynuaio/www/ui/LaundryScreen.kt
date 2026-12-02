@@ -41,6 +41,7 @@ import com.aynuaio.www.R
 import com.aynuaio.www.model.LaundryUiStatus
 import com.aynuaio.www.model.SavedWasher
 import com.aynuaio.www.model.UjingDeviceTypes
+import com.aynuaio.www.model.UjingOrderActionPolicy
 import com.aynuaio.www.model.UjingOrderBrief
 import com.aynuaio.www.model.UjingOrderStatus
 import com.aynuaio.www.ui.theme.AppColors
@@ -61,9 +62,10 @@ fun LaundryScreen(
     var actionTarget by remember { mutableStateOf<SavedWasher?>(null) }
     var renameTarget by remember { mutableStateOf<SavedWasher?>(null) }
     var deleteTarget by remember { mutableStateOf<SavedWasher?>(null) }
+    var pendingCancelOrderId by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(Unit) {
-        viewModel.syncFromStorage()
+        viewModel.syncFromStorageAsync()
     }
 
     LaunchedEffect(viewModel.requestLoginPrompt) {
@@ -75,10 +77,13 @@ fun LaundryScreen(
 
     // 仅当有活跃倒计时时开启 1 秒本地时钟，无倒计时不消耗电量
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val hasActiveCountdown = remember(viewModel.devices, viewModel.myOrders) {
+    val hasActiveCountdown = remember(viewModel.devices, viewModel.myOrders, viewModel.orderFlow) {
         val now = System.currentTimeMillis()
+        val runningFlow = viewModel.orderFlow as? LaundryViewModel.OrderFlowState.Running
         viewModel.devices.any { (it.lastEndAt ?: 0L) > now } ||
-            viewModel.myOrders.any { (it.endAt() ?: 0L) > now }
+            viewModel.myOrders.any { (it.endAt() ?: 0L) > now } ||
+            runningFlow?.detail?.endAt()?.let { it > now } == true ||
+            runningFlow?.detail?.status == 21
     }
     LaunchedEffect(hasActiveCountdown) {
         if (!hasActiveCountdown) return@LaunchedEffect
@@ -302,6 +307,7 @@ fun LaundryScreen(
                             nowMs = nowMs,
                             refreshing = device.id in viewModel.refreshingIds,
                             onRefresh = { viewModel.refreshSingleDevice(device.id, onToast) },
+                            onOrder = { viewModel.openOrderFlowForDevice(device, onToast) },
                             onOpenMenu = { actionTarget = device }
                         )
                     }
@@ -465,7 +471,20 @@ fun LaundryScreen(
                                 (!order.deviceId.isNullOrBlank() && it.deviceId == order.deviceId) ||
                                     (!order.deviceNo.isNullOrBlank() && it.deviceNo == order.deviceNo)
                             }
-                            LaundryOrderCard(order = order, isSaved = isSaved, nowMs = nowMs)
+                            LaundryOrderCard(
+                                order = order,
+                                isSaved = isSaved,
+                                nowMs = nowMs,
+                                busy = order.orderId in viewModel.controllingOrderIds,
+                                onOpenFlow = { viewModel.openOrderFlowForExistingOrder(context, order.orderId, onToast) },
+                                onAction = { action ->
+                                    if (action == "cancel") {
+                                        pendingCancelOrderId = order.orderId
+                                    } else {
+                                        viewModel.controlOrderCard(order.orderId, action, onToast)
+                                    }
+                                }
+                            )
                         }
                     }
                 }
@@ -482,6 +501,13 @@ fun LaundryScreen(
             contentColor = AppColors.Accent
         )
     }
+
+    // ── 下单 / 支付 / 启动全流程面板 ──
+    LaundryOrderFlowDialog(
+        viewModel = viewModel,
+        nowMs = nowMs,
+        onToast = onToast
+    )
 
     // ── U净登录弹窗 ──
     if (showLoginDialog) {
@@ -653,6 +679,26 @@ fun LaundryScreen(
             }
         )
     }
+
+    // ── 取消订单确认弹窗（订单列表卡片触发） ──
+    pendingCancelOrderId?.let { orderId ->
+        ScreenCenteredAlertDialog(
+            onDismissRequest = { pendingCancelOrderId = null },
+            title = { Text("取消订单", fontWeight = FontWeight.Bold) },
+            text = { Text("确定要取消该订单吗？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingCancelOrderId = null
+                    viewModel.controlOrderCard(orderId, "cancel", onToast)
+                }) {
+                    Text("确定取消", color = AppColors.Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingCancelOrderId = null }) { Text("取消") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -756,6 +802,7 @@ private fun WasherDeviceCard(
     nowMs: Long,
     refreshing: Boolean,
     onRefresh: () -> Unit,
+    onOrder: () -> Unit,
     onOpenMenu: () -> Unit
 ) {
     val status = if (refreshing) LaundryUiStatus.CHECKING else device.parsedStatus()
@@ -840,7 +887,26 @@ private fun WasherDeviceCard(
                     fontSize = 11.sp,
                     color = AppColors.TextSecondary
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (status == LaundryUiStatus.FREE) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(AppColors.Accent)
+                                .clickable(role = Role.Button, onClick = onOrder)
+                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                "下单",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onRefresh,
                         enabled = !refreshing,
@@ -882,7 +948,10 @@ private fun WasherDeviceCard(
 private fun LaundryOrderCard(
     order: UjingOrderBrief,
     isSaved: Boolean,
-    nowMs: Long
+    nowMs: Long,
+    busy: Boolean,
+    onOpenFlow: () -> Unit,
+    onAction: (String) -> Unit
 ) {
     val statusText = buildList {
         UjingDeviceTypes.name(order.deviceTypeId, order.deviceTypeName)?.let { add(it) }
@@ -892,8 +961,10 @@ private fun LaundryOrderCard(
         if (order.isPauseStatus == true) add("已暂停")
     }.joinToString(" · ")
     val endAt = order.endAt()
+    val st = order.status
 
     Card(
+        onClick = onOpenFlow,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = AppColors.Card),
@@ -940,6 +1011,64 @@ private fun LaundryOrderCard(
             } else if (order.isPauseStatus == true) {
                 Spacer(Modifier.height(6.dp))
                 Text("机器暂停中，暂不倒计时", fontSize = 12.sp, color = AppColors.Warning)
+            }
+
+            if (st in setOf(10, 17, 20, 30, 40)) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    when (st) {
+                        10, 17 -> {
+                            TextButton(enabled = !busy, onClick = { onAction("cancel") }) {
+                                Text("取消", fontSize = 12.sp, color = AppColors.Danger)
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            Button(
+                                enabled = !busy,
+                                onClick = onOpenFlow,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.height(30.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent)
+                            ) { Text("去支付", fontSize = 12.sp) }
+                        }
+                        20 -> {
+                            if (UjingOrderActionPolicy.canCancelInList(st)) {
+                                TextButton(enabled = !busy, onClick = { onAction("cancel") }) {
+                                    Text("取消", fontSize = 12.sp, color = AppColors.Danger)
+                                }
+                                Spacer(Modifier.width(4.dp))
+                            }
+                            Button(
+                                enabled = !busy,
+                                onClick = { onAction("start") },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.height(30.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent)
+                            ) { Text(if (busy) "启动中…" else "立即启动", fontSize = 12.sp) }
+                        }
+                        30, 40 -> {
+                            val nextAction = if (order.isPauseStatus == true) "continue" else "stop"
+                            OutlinedButton(
+                                enabled = !busy,
+                                onClick = { onAction(nextAction) },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Text(
+                                    if (order.isPauseStatus == true) "继续" else "暂停",
+                                    fontSize = 12.sp,
+                                    color = AppColors.Accent
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -993,8 +1122,7 @@ private fun formatTimeHms(ts: Long): String =
 private fun formatCountdown(endAt: Long, nowMs: Long): String {
     if (endAt <= nowMs) return "可能已经洗完，请刷新确认"
     val remainSec = ((endAt - nowMs) / 1000L).toInt()
-    val min = remainSec / 60
-    val sec = remainSec % 60
+    val duration = UjingOrderActionPolicy.formatRemainingDuration(remainSec)
     val eta = formatTimeHm(endAt)
-    return String.format(Locale.getDefault(), "剩余 %d:%02d · 预计 %s 洗完", min, sec, eta)
+    return "剩余 $duration · 预计 $eta 洗完"
 }

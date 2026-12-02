@@ -116,11 +116,12 @@ fun UserScreen(
     laundryViewModel: LaundryViewModel? = null,
     onSettingsVisibilityChanged: (Boolean) -> Unit = {},
     editMode: Boolean,
-    onEditModeChange: (Boolean) -> Unit
+    onEditModeChange: (Boolean) -> Unit,
+    isActive: Boolean = true
 ) {
     LaunchedEffect(Unit) {
         viewModel?.loadAccountInfo()
-        laundryViewModel?.syncFromStorage()
+        laundryViewModel?.syncFromStorageAsync()
     }
 
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -196,7 +197,8 @@ fun UserScreen(
             onMoveOutOfFeatures = { saveLayout(UserCardLayoutPolicy.moveToSettings(it, pages)) },
             onShowLog = { showLogViewer = true },
             onBack = { showSettings = false },
-            onLogout = onLogout
+            onLogout = onLogout,
+            isActive = isActive
         )
         if (showLogViewer) LogViewerDialog(onDismiss = { showLogViewer = false })
         return
@@ -325,9 +327,10 @@ private fun SettingsScreen(
     onMoveOutOfFeatures: (UserCardType) -> Unit,
     onShowLog: () -> Unit,
     onBack: () -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    isActive: Boolean = true
 ) {
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = isActive, onBack = onBack)
     Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp)) {
         SettingsPageHeader("设置", onBack, "返回我的页面") {
             EditModeButton(editMode, onClick = { onEditModeChange(!editMode) })
@@ -442,7 +445,7 @@ private fun UserCardContent(
     when (type) {
         UserCardType.ACCOUNT -> AccountCard(phone, viewModel)
         UserCardType.UJING_ACCOUNT -> UjingAccountCard(phone, viewModel, laundryViewModel)
-        UserCardType.TREND -> TrendToggleCard()
+        UserCardType.TREND -> TrendToggleCard(viewModel)
         UserCardType.LOG -> LogCard(onShowLog)
         UserCardType.UPDATE -> UpdateCard()
         UserCardType.FEATURE_MANAGEMENT -> Unit

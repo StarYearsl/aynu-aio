@@ -18,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,7 +62,7 @@ fun WalletScreen(viewModel: MainViewModel) {
     // 待确认的代扣：(consumeDate, 金额)
     var pendingDeduct by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    var trendEnabled by remember { mutableStateOf(PrefsHelper.trendEnabled) }
+    val trendEnabled = viewModel.trendEnabled
 
     var pullRefreshing by remember { mutableStateOf(false) }
     val pullState = rememberPullRefreshState(
@@ -175,13 +176,15 @@ fun WalletScreen(viewModel: MainViewModel) {
                     val unpaidDates = viewModel.unpaidConsumeDates
                     viewModel.billList.forEach { bill ->
                         val dto = bill.consumeBillDTO
-                        BillCard(
-                            bill = bill,
-                            unpaid = viewModel.isDefaultProjectBill(bill) && dto.consumeDate in unpaidDates,
-                            deducting = viewModel.deductingConsumeDate == dto.consumeDate,
-                            onDeduct = { pendingDeduct = dto.consumeDate to dto.consumeMoney },
-                            onClick = { detailBill = dto }
-                        )
+                        key(dto.orderId.ifBlank { dto.consumeDate }) {
+                            BillCard(
+                                bill = bill,
+                                unpaid = viewModel.isDefaultProjectBill(bill) && dto.consumeDate in unpaidDates,
+                                deducting = viewModel.deductingConsumeDate == dto.consumeDate,
+                                onDeduct = { pendingDeduct = dto.consumeDate to dto.consumeMoney },
+                                onClick = { detailBill = dto }
+                            )
+                        }
                     }
                 }
             }

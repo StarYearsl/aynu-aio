@@ -1,7 +1,9 @@
 package com.aynuaio.www.ui.theme
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -10,10 +12,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalConfiguration
@@ -133,20 +138,27 @@ fun CircularRevealThemeHost(
         Box(Modifier.fillMaxSize()) {
             LinYuThemeSpecific(displayMode, pageAccent) {
                 val colors = LocalAppColors.current
+                val ambientAccentState = animateColorAsState(
+                    targetValue = colors.Accent,
+                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                    label = "AmbientAccentColor"
+                )
                 Box(modifier = Modifier.fillMaxSize().background(colors.Background)) {
-                    // 顶部克制的环境主题微光，随页面主题色（清新绿 ↔ 经典蓝）平滑过渡
+                    // 顶部克制的环境主题微光：仅在绘制阶段读取动画色，不触发内容树重组
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(220.dp)
-                            .background(
-                                androidx.compose.ui.graphics.Brush.verticalGradient(
-                                    colors = listOf(
-                                        colors.Accent.copy(alpha = if (colors.isDark) 0.11f else 0.08f),
-                                        androidx.compose.ui.graphics.Color.Transparent
+                            .drawBehind {
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            ambientAccentState.value.copy(alpha = if (colors.isDark) 0.11f else 0.08f),
+                                            Color.Transparent
+                                        )
                                     )
                                 )
-                            )
+                            }
                     )
                     content()
                 }

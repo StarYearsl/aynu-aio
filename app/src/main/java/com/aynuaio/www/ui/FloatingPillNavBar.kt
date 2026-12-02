@@ -1,6 +1,7 @@
 package com.aynuaio.www.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -29,6 +30,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import com.aynuaio.www.R
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aynuaio.www.ui.theme.AppColors
@@ -69,13 +71,18 @@ fun FloatingPillNavBar(
                     animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f),
                     label = "SpringPillOffset"
                 )
+                val pillAccent by animateColorAsState(
+                    targetValue = AppColors.Accent,
+                    animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                    label = "PillAccentColor"
+                )
 
                 Surface(
                     modifier = Modifier
-                        .offset(x = animatedOffset)
+                        .offset { IntOffset(animatedOffset.roundToPx(), 0) }
                         .width(itemWidth).height(42.dp),
                     shape = RoundedCornerShape(22.dp),
-                    color = AppColors.Accent,
+                    color = pillAccent,
                     shadowElevation = 2.dp
                 ) {}
 

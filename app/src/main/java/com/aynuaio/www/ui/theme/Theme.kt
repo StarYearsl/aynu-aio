@@ -1,8 +1,5 @@
 package com.aynuaio.www.ui.theme
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.material.ripple
 import androidx.compose.material3.MaterialTheme
@@ -102,10 +99,21 @@ object AppColors {
     val isDark: Boolean @Composable get() = LocalAppColors.current.isDark
 }
 
+fun resolveAccentColor(dark: Boolean, pageAccent: PageAccent): Color = when (pageAccent) {
+    PageAccent.GREEN -> if (dark) LaundryDarkAccent else LaundryLightAccent
+    PageAccent.BLUE -> if (dark) ShowerDarkAccent else ShowerLightAccent
+}
+
+fun resolveOnPrimaryColor(dark: Boolean, pageAccent: PageAccent): Color = when {
+    !dark -> Color.White
+    pageAccent == PageAccent.GREEN -> LaundryDarkOnPrimary
+    else -> ShowerDarkOnPrimary
+}
+
 /**
- * 按「指定模式 + 页面主题色」渲染主题，并在页面主题色变化时平滑过渡。
- * 与 [LinYuTheme] 的区别：它不读取全局状态，而是渲染传入的 mode，
- * 供主题切换动画同时叠加两层（旧主题 + 新主题）使用。
+ * 按「指定模式 + 页面主题色」渲染静态缓存主题。
+ * 不在顶层做每帧颜色动画，避免切换页面时触发整棵 UI 树连续重组；
+ * 局部颜色过渡由顶部环境微光与底部胶囊栏在各自节点内完成。
  */
 @Composable
 fun LinYuThemeSpecific(
@@ -114,49 +122,48 @@ fun LinYuThemeSpecific(
     content: @Composable () -> Unit
 ) {
     val dark = (mode == ThemeMode.DARK)
-    val baseSet = if (dark) DarkColors else LightColors
-    val targetAccent = when (pageAccent) {
-        PageAccent.GREEN -> if (dark) LaundryDarkAccent else LaundryLightAccent
-        PageAccent.BLUE -> if (dark) ShowerDarkAccent else ShowerLightAccent
+    val themeBundle = remember(dark, pageAccent) {
+        val baseSet = if (dark) DarkColors else LightColors
+        val accent = resolveAccentColor(dark, pageAccent)
+        val onPrimary = resolveOnPrimaryColor(dark, pageAccent)
+        val set = baseSet.copy(Accent = accent)
+        val scheme = if (dark) darkColorScheme(
+            primary = accent, background = set.Background, surface = set.SolidSurface,
+            surfaceContainer = set.SolidSurface, surfaceContainerHigh = set.SolidSurface,
+            surfaceContainerHighest = set.SolidSurface,
+            onPrimary = onPrimary, secondary = set.TextSecondary,
+            surfaceVariant = set.SurfaceVariant
+        ) else lightColorScheme(
+            primary = accent, background = set.Background, surface = set.SolidSurface,
+            surfaceContainer = set.SolidSurface, surfaceContainerHigh = set.SolidSurface,
+            surfaceContainerHighest = set.SolidSurface,
+            onPrimary = onPrimary, secondary = set.TextSecondary,
+            surfaceVariant = set.SurfaceVariant
+        )
+        Triple(set, scheme, ripple(color = accent.copy(alpha = 0.35f)))
     }
-    val targetOnPrimary = when {
-        !dark -> Color.White
-        pageAccent == PageAccent.GREEN -> LaundryDarkOnPrimary
-        else -> ShowerDarkOnPrimary
-    }
-
-    val animatedAccent by animateColorAsState(
-        targetValue = targetAccent,
-        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
-        label = "PageAccentColor"
-    )
-    val animatedOnPrimary by animateColorAsState(
-        targetValue = targetOnPrimary,
-        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
-        label = "PageOnPrimaryColor"
-    )
-
-    val set = baseSet.copy(Accent = animatedAccent)
-    val scheme = if (dark) darkColorScheme(
-        primary = animatedAccent, background = set.Background, surface = set.SolidSurface,
-        surfaceContainer = set.SolidSurface, surfaceContainerHigh = set.SolidSurface,
-        surfaceContainerHighest = set.SolidSurface,
-        onPrimary = animatedOnPrimary, secondary = set.TextSecondary,
-        surfaceVariant = set.SurfaceVariant
-    ) else lightColorScheme(
-        primary = animatedAccent, background = set.Background, surface = set.SolidSurface,
-        surfaceContainer = set.SolidSurface, surfaceContainerHigh = set.SolidSurface,
-        surfaceContainerHighest = set.SolidSurface,
-        onPrimary = animatedOnPrimary, secondary = set.TextSecondary,
-        surfaceVariant = set.SurfaceVariant
-    )
+    val (set, scheme, indication) = themeBundle
     CompositionLocalProvider(
         LocalAppColors provides set,
         // 全局提供更明显的点击涟漪（默认涟漪太淡，感知不到）
-        LocalIndication provides ripple(color = animatedAccent.copy(alpha = 0.35f))
+        LocalIndication provides indication
     ) {
         MaterialTheme(colorScheme = scheme, content = content)
     }
+}
+
+/** 为常驻 Tab 页面绑定独立的静态页面主题色，切换 Tab 时不会引起页面内部主题重组。 */
+@Composable
+fun PageAccentTheme(
+    pageAccent: PageAccent,
+    content: @Composable () -> Unit
+) {
+    val dark = LocalAppColors.current.isDark
+    LinYuThemeSpecific(
+        mode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT,
+        pageAccent = pageAccent,
+        content = content
+    )
 }
 
 /** 跟随 [LocalThemeMode] 的常规入口 */

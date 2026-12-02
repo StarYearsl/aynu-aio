@@ -30,6 +30,7 @@ import com.aynuaio.www.utils.PrefsHelper
 import com.aynuaio.www.utils.UserFeedback
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -38,6 +39,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.YearMonth
 
 class MainViewModel : ViewModel() {
@@ -111,6 +113,18 @@ class MainViewModel : ViewModel() {
     /** 学校名（`/project/info/triple` 的 `projectName`）。 */
     var schoolName by mutableStateOf(PrefsHelper.schoolName)
         private set
+
+    /** 洗澡页「消费趋势」卡片开关（响应式，常驻页与设置页即时同步）。 */
+    var trendEnabled by mutableStateOf(if (PrefsHelper.isInitialized) PrefsHelper.trendEnabled else true)
+        private set
+
+    fun updateTrendEnabled(enabled: Boolean) {
+        if (trendEnabled == enabled) return
+        trendEnabled = enabled
+        viewModelScope.launch(Dispatchers.IO) {
+            if (PrefsHelper.isInitialized) PrefsHelper.trendEnabled = enabled
+        }
+    }
 
     override fun onCleared() {
         super.onCleared()
@@ -535,11 +549,6 @@ class MainViewModel : ViewModel() {
         isLoadingBills = false
     }
 
-    private fun publishBillHistory(bills: List<BillItem>) {
-        billHistory = BillHistoryCache.newestFirst(bills)
-        billList = billHistory.take(20)
-    }
-
     private data class BillMonthResult(
         val source: ProjectAuthContext,
         val bills: List<BillItem>,
@@ -565,8 +574,10 @@ class MainViewModel : ViewModel() {
             null
         }
         ProjectAuthRepository.requireCurrent(session)
-        if (fresh != null) PrefsHelper.saveCachedBills(cacheKey, fresh)
-        val bills = fresh ?: PrefsHelper.getCachedBills(cacheKey)
+        val bills = withContext(Dispatchers.IO) {
+            if (fresh != null) PrefsHelper.saveCachedBills(cacheKey, fresh)
+            fresh ?: PrefsHelper.getCachedBills(cacheKey)
+        }
         return BillMonthResult(source, bills, fresh != null)
     }
 
@@ -580,13 +591,17 @@ class MainViewModel : ViewModel() {
             try {
                 val currentMonth = YearMonth.now()
                 val months = (0L..2L).map(currentMonth::minusMonths)
-                val cached = ProjectAuthRepository.knownAccounts(session).flatMap { source ->
-                    months.flatMap { month ->
-                        PrefsHelper.getCachedBills(BillHistoryCache.monthAccountKey(session.owner, source, month))
+                val cachedSorted = withContext(Dispatchers.IO) {
+                    val cached = ProjectAuthRepository.knownAccounts(session).flatMap { source ->
+                        months.flatMap { month ->
+                            PrefsHelper.getCachedBills(BillHistoryCache.monthAccountKey(session.owner, source, month))
+                        }
                     }
+                    if (cached.isNotEmpty()) BillHistoryCache.newestFirst(cached) else emptyList()
                 }
-                if (cached.isNotEmpty()) {
-                    publishBillHistory(cached)
+                if (cachedSorted.isNotEmpty() && billHistory != cachedSorted) {
+                    billHistory = cachedSorted
+                    billList = cachedSorted.take(20)
                 }
 
                 ProjectAuthRepository.refreshAccounts(session)
@@ -597,7 +612,13 @@ class MainViewModel : ViewModel() {
                     }
                 }
                 ProjectAuthRepository.requireCurrent(session)
-                publishBillHistory(results.flatMap { it.bills })
+                val mergedSorted = withContext(Dispatchers.Default) {
+                    BillHistoryCache.newestFirst(results.flatMap { it.bills })
+                }
+                if (billHistory != mergedSorted) {
+                    billHistory = mergedSorted
+                    billList = mergedSorted.take(20)
+                }
                 billRefreshFailed = results.any { !it.refreshed }
             } catch (e: CancellationException) {
                 throw e
