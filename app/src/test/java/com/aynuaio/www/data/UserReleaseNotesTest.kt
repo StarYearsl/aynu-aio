@@ -10,8 +10,10 @@ class UserReleaseNotesTest {
         File("app/src/main/assets/APP_CHANGELOG.md")
     ).first { it.isFile }.readText(Charsets.UTF_8)
 
-    @Test fun bundledChangelogStartsEmpty() {
-        assertTrue(UserReleaseNotes.parse(document()).isEmpty())
+    @Test fun bundledChangelogContainsReleaseMarkdown() {
+        val note = UserReleaseNotes.parse(document()).single { it.version == "v26.12.31" }
+        assertTrue(note.items.isNotEmpty())
+        assertTrue(note.markdown.contains("**宿舍电费**"))
     }
 
     @Test fun noSemanticKeywordFilter() {
