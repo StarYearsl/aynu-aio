@@ -11,8 +11,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -23,30 +21,33 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.res.painterResource
-import com.aynuaio.www.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aynuaio.www.ui.theme.AppColors
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.ShowerHead
+import com.composables.icons.lucide.Zap
+import com.composables.icons.lucide.User
+import com.composables.icons.lucide.WashingMachine
 
 /**
- * 悬浮胶囊底栏：三个页面（0 洗衣 / 1 洗澡 / 2 我的），单一高亮滑块跟随选中项并随主题色平滑过渡。
+ * 悬浮胶囊底栏：保持原页面 ID，按可见顺序布局，单一高亮滑块跟随选中项并随主题色平滑过渡。
  */
 @Composable
 fun FloatingPillNavBar(
     currentTab: Int,
+    showElectricity: Boolean,
     onTabSelected: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
     val isDark = AppColors.isDark
-    val clampedTab = currentTab.coerceIn(0, 2)
+    val tabs = if (showElectricity) listOf(0, 1, 3, 2) else listOf(0, 1, 2)
 
     Box(
         modifier = modifier
@@ -61,13 +62,13 @@ fun FloatingPillNavBar(
             border = BorderStroke(1.dp, if (isDark) Color(0x28FFFFFF) else Color(0x18000000)),
             shadowElevation = 10.dp,
             tonalElevation = 0.dp,
-            modifier = Modifier.width(276.dp)
+            modifier = Modifier.width(if (showElectricity) 336.dp else 276.dp)
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(4.dp)) {
-                val itemWidth = maxWidth / 3
+                val itemWidth = maxWidth / tabs.size
 
                 val animatedOffset by animateDpAsState(
-                    targetValue = itemWidth * clampedTab,
+                    targetValue = itemWidth * tabs.indexOf(currentTab).coerceAtLeast(0),
                     animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f),
                     label = "SpringPillOffset"
                 )
@@ -87,40 +88,18 @@ fun FloatingPillNavBar(
                 ) {}
 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    NavBarTabItem(
-                        Modifier.weight(1f),
-                        "洗衣",
-                        painterResource(R.drawable.ic_local_laundry_service),
-                        clampedTab == 0,
-                        isDark
-                    ) {
-                        if (clampedTab != 0) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onTabSelected(0)
+                    tabs.forEach { id ->
+                        val (label, icon) = when (id) {
+                            0 -> "洗衣" to Lucide.WashingMachine
+                            1 -> "洗澡" to Lucide.ShowerHead
+                            3 -> "电费" to Lucide.Zap
+                            else -> "我的" to Lucide.User
                         }
-                    }
-                    NavBarTabItem(
-                        Modifier.weight(1f),
-                        "洗澡",
-                        painterResource(R.drawable.ic_shower),
-                        clampedTab == 1,
-                        isDark
-                    ) {
-                        if (clampedTab != 1) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onTabSelected(1)
-                        }
-                    }
-                    NavBarTabItem(
-                        Modifier.weight(1f),
-                        "我的",
-                        rememberVectorPainter(Icons.Default.Person),
-                        clampedTab == 2,
-                        isDark
-                    ) {
-                        if (clampedTab != 2) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onTabSelected(2)
+                        NavBarTabItem(Modifier.weight(1f), label, icon, currentTab == id, isDark) {
+                            if (currentTab != id) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onTabSelected(id)
+                            }
                         }
                     }
                 }
@@ -133,7 +112,7 @@ fun FloatingPillNavBar(
 private fun NavBarTabItem(
     modifier: Modifier = Modifier,
     label: String,
-    icon: Painter,
+    icon: ImageVector,
     isSelected: Boolean,
     isDark: Boolean,
     onClick: () -> Unit

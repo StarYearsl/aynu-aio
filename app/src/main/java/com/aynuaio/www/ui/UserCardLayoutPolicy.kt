@@ -9,7 +9,8 @@ internal object UserCardLayoutPolicy {
 
     val profileDefaults = listOf(
         UserCardType.ACCOUNT,
-        UserCardType.UJING_ACCOUNT
+        UserCardType.UJING_ACCOUNT,
+        UserCardType.ACADEMIC
     )
 
     val settingsDefaults = listOf(
@@ -19,7 +20,7 @@ internal object UserCardLayoutPolicy {
     )
 
     val featureDefaults = listOf(
-        UserCardType.TREND
+        UserCardType.ELECTRICITY
     )
 
     fun restorePages(
@@ -96,5 +97,5 @@ internal object UserCardLayoutPolicy {
     }
 
     private fun parse(saved: String): List<UserCardType> = saved.split(',')
-        .mapNotNull { value -> UserCardType.entries.firstOrNull { it.name == value.trim() } }
+        .mapNotNull { value -> UserCardType.entries.firstOrNull { it.name == value.trim().let { name -> if (name == "TREND") "ELECTRICITY" else name } } }
 }

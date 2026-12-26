@@ -17,10 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
+import com.composables.icons.lucide.ChevronDown
+import com.composables.icons.lucide.ChevronUp
+import com.composables.icons.lucide.Lucide
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,7 +48,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.aynuaio.www.data.DailySpend
 import com.aynuaio.www.data.SpendingAnalytics
 import com.aynuaio.www.data.TrendRange
 import com.aynuaio.www.model.BillItem
@@ -118,9 +117,10 @@ fun SpendingTrendCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        if (collapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                        if (collapsed) Lucide.ChevronDown else Lucide.ChevronUp,
                         contentDescription = if (collapsed) "展开消费趋势" else "折叠消费趋势",
-                        tint = AppColors.TextSecondary
+                        tint = AppColors.TextSecondary,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -167,8 +167,8 @@ fun SpendingTrendCard(
                             ioScope.launch(Dispatchers.IO) { PrefsHelper.trendChartType = next.name }
                         }
                     }
-                    TrendChart(summary.points, chartType, selectedIndex) { selectedIndex = it }
-                    TrendAxisLabels(summary.points)
+                    TrendChart(summary.points.map { it.amount }, chartType, selectedIndex) { selectedIndex = it }
+                    TrendAxisLabels(summary.points.map { it.date.format(SHORT_DATE) })
                 }
             }
         }
@@ -262,8 +262,8 @@ private fun TrendMetric(label: String, value: String, modifier: Modifier = Modif
 }
 
 @Composable
-private fun TrendChart(
-    points: List<DailySpend>,
+internal fun TrendChart(
+    points: List<Double?>,
     chartType: TrendChartType,
     selectedIndex: Int,
     onSelected: (Int) -> Unit
@@ -289,40 +289,26 @@ private fun TrendChart(
         val top = 10.dp.toPx()
         val bottom = size.height - 10.dp.toPx()
         val usableHeight = bottom - top
-        val maxAmount = points.maxOfOrNull(DailySpend::amount)?.coerceAtLeast(1.0) ?: 1.0
+        val maxAmount = points.filterNotNull().maxOrNull()?.takeIf { it > 0.0 } ?: 1.0
         val barWidth = (size.width / points.size) * 0.58f
         val horizontalInset = if (chartType == TrendChartType.BAR) {
             (barWidth / 2f).coerceAtLeast(5.dp.toPx())
         } else {
             5.dp.toPx()
         }
-        fun position(index: Int): Offset {
-            val ratio = (points[index].amount / maxAmount).toFloat()
+        fun position(index: Int): Offset? {
+            val value = points[index] ?: return null
+            val ratio = (value / maxAmount).toFloat().coerceIn(0f, 1f)
             return Offset(
                 TrendDisplayPolicy.plotX(index, points.size, size.width, horizontalInset),
                 bottom - usableHeight * ratio
             )
         }
 
-        val line = Path().apply {
-            points.indices.forEach { index ->
-                val p = position(index)
-                if (index == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
-            }
-        }
-        val area = Path().apply {
-            moveTo(0f, bottom)
-            points.indices.forEach { index ->
-                val p = position(index)
-                lineTo(p.x, p.y)
-            }
-            lineTo(size.width, bottom)
-            close()
-        }
         if (chartType == TrendChartType.BAR) {
             val corner = (barWidth / 2f).coerceAtMost(4.dp.toPx())
             points.indices.forEach { index ->
-                val p = position(index)
+                val p = position(index) ?: return@forEach
                 drawRoundRect(
                     color = accent.copy(alpha = 0.72f),
                     topLeft = Offset(p.x - barWidth / 2f, p.y),
@@ -332,12 +318,33 @@ private fun TrendChart(
             }
         }
         if (chartType == TrendChartType.LINE) {
+            // 空读数留出断点，不把缺失日期画成零用量。
+            val line = Path()
+            val area = Path()
+            var previous: Offset? = null
+            for (index in points.indices) {
+                val point = position(index)
+                if (point != null) {
+                    if (previous == null) {
+                        line.moveTo(point.x, point.y)
+                        area.moveTo(point.x, bottom)
+                    } else {
+                        line.lineTo(point.x, point.y)
+                    }
+                    area.lineTo(point.x, point.y)
+                    if (points.getOrNull(index + 1) == null) {
+                        area.lineTo(point.x, bottom)
+                        area.close()
+                    }
+                }
+                previous = point
+            }
             drawPath(area, accent.copy(alpha = 0.10f))
             drawPath(line, accent, style = Stroke(width = 2.5.dp.toPx()))
         }
         val visiblePoints = TrendDisplayPolicy.visiblePointIndices(points.size)
         visiblePoints.forEach { index ->
-            val p = position(index)
+            val p = position(index) ?: return@forEach
             val selected = index == selectedIndex
             drawCircle(accent, radius = if (selected) 5.dp.toPx() else 3.dp.toPx(), center = p)
             drawCircle(pointFill, radius = if (selected) 2.dp.toPx() else 1.dp.toPx(), center = p)
@@ -346,12 +353,12 @@ private fun TrendChart(
 }
 
 @Composable
-private fun TrendAxisLabels(points: List<DailySpend>) {
+internal fun TrendAxisLabels(points: List<String>) {
     if (points.isEmpty()) return
     val indices = TrendDisplayPolicy.axisIndices(points.size)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         indices.forEach { index ->
-            Text(points[index].date.format(SHORT_DATE), fontSize = 10.sp, color = AppColors.TextSecondary)
+            Text(points[index], fontSize = 10.sp, color = AppColors.TextSecondary)
         }
     }
 }

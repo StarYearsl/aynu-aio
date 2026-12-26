@@ -29,8 +29,10 @@ import kotlin.math.max
 
 /** 主题切换触发器：从按钮的根布局范围开始揭示。 */
 data class ThemeRevealController(
-    val toggle: (Rect) -> Unit = {},
-    val pendingMode: ThemeMode? = null
+    val currentPreference: ThemePreference = ThemePreference.SYSTEM,
+    val pendingPreference: ThemePreference? = null,
+    val pendingMode: ThemeMode? = null,
+    val select: (ThemePreference, Rect) -> Unit = { _, _ -> }
 )
 
 val LocalThemeReveal = staticCompositionLocalOf { ThemeRevealController() }
@@ -42,42 +44,60 @@ val LocalThemeReveal = staticCompositionLocalOf { ThemeRevealController() }
  * 因此切换时不会重跑 LaunchedEffect / 丢失状态，也就不会闪烁。
  * 过渡效果由一层"旧主题背景色"遮罩实现：遮罩填充圆形之外的区域，
  * 圆形半径由 0 扩散到全屏，视觉上新主题从点击点向外铺开。
+ *
+ * 偏好为「跟随系统」时，系统深浅色变化会直接驱动 [effectiveMode]，无需揭示动画。
  */
 @Composable
 fun CircularRevealThemeHost(
-    themeModeState: MutableState<ThemeMode>,
-    onThemeChanged: (ThemeMode) -> Unit,
-    onThemePreview: ((ThemeMode) -> Unit)? = null,   // 在"内容切换点"回调，用于同步状态栏
+    themePreferenceState: MutableState<ThemePreference>,
+    isSystemDark: Boolean,
+    onPreferenceChanged: (ThemePreference) -> Unit,
+    onEffectiveModeChanged: ((ThemeMode) -> Unit)? = null,   // 生效明暗变化时回调，用于同步状态栏
     pageAccent: PageAccent = PageAccent.BLUE,
     content: @Composable () -> Unit
 ) {
-    val currentMode by themeModeState
+    val preference by themePreferenceState
+    val effectiveMode = preference.resolve(isSystemDark)
     var isAnimating by remember { mutableStateOf(false) }
     // 与 isAnimating 分离：isAnimating 只表示"遮罩存在"，animationStarted 才表示"动画可以跑了"
     var animationStarted by remember { mutableStateOf(false) }
     var previewApplied by remember { mutableStateOf(false) }
     var revealBounds by remember { mutableStateOf(Rect.Zero) }
-    var targetMode by remember { mutableStateOf(currentMode) }
+    var pendingPreference by remember { mutableStateOf<ThemePreference?>(null) }
+    var targetMode by remember { mutableStateOf(effectiveMode) }
     val animProgress = remember { Animatable(0f) }
+
+    // 供下游只读使用的生效明暗状态（保持 LocalThemeMode 兼容）
+    val effectiveModeState = remember { mutableStateOf(effectiveMode) }
+    effectiveModeState.value = effectiveMode
 
     val config = LocalConfiguration.current
     val density = LocalDensity.current
     val screenWidthPx = with(density) { config.screenWidthDp.dp.toPx() }
     val screenHeightPx = with(density) { config.screenHeightDp.dp.toPx() }
 
-    val controller = remember(currentMode, isAnimating, targetMode) {
+    val controller = remember(preference, isSystemDark, isAnimating, pendingPreference, targetMode) {
         ThemeRevealController(
-            toggle = { bounds ->
-                if (!isAnimating) {
-                    targetMode = if (currentMode == ThemeMode.LIGHT) ThemeMode.DARK else ThemeMode.LIGHT
+            currentPreference = preference,
+            pendingPreference = pendingPreference.takeIf { isAnimating },
+            pendingMode = targetMode.takeIf { isAnimating },
+            select = { newPref, bounds ->
+                if (isAnimating || newPref == preference) return@ThemeRevealController
+                val newMode = newPref.resolve(isSystemDark)
+                if (newMode == effectiveMode) {
+                    // 实际明暗未变：只更新偏好并持久化，不播放揭示动画
+                    themePreferenceState.value = newPref
+                    onPreferenceChanged(newPref)
+                } else {
+                    pendingPreference = newPref
+                    targetMode = newMode
                     revealBounds = bounds
                     // 同步重置，避免上一轮动画结束时的残留进度影响首帧显示
                     animationStarted = false
                     previewApplied = false
                     isAnimating = true
                 }
-            },
-            pendingMode = targetMode.takeIf { isAnimating }
+            }
         )
     }
 
@@ -90,7 +110,7 @@ fun CircularRevealThemeHost(
         }
     }
 
-    // 阶段二：正式播放圆形揭示，动画结束后才提交主题状态
+    // 阶段二：正式播放圆形揭示，动画结束后才提交主题偏好
     LaunchedEffect(animationStarted) {
         if (animationStarted) {
             animProgress.animateTo(
@@ -100,8 +120,11 @@ fun CircularRevealThemeHost(
                     easing = CubicBezierEasing(0.4f, 0.0f, 0.2f, 1.0f)
                 )
             )
-            themeModeState.value = targetMode
-            onThemeChanged(targetMode)
+            pendingPreference?.let { pref ->
+                themePreferenceState.value = pref
+                onPreferenceChanged(pref)
+            }
+            pendingPreference = null
             animationStarted = false
             isAnimating = false
         }
@@ -113,8 +136,13 @@ fun CircularRevealThemeHost(
     LaunchedEffect(animationStarted, crossedThreshold) {
         if (animationStarted && crossedThreshold && !previewApplied) {
             previewApplied = true
-            onThemePreview?.invoke(targetMode)
+            onEffectiveModeChanged?.invoke(targetMode)
         }
+    }
+
+    // 非动画期间：生效明暗变化（含系统深浅色切换）时同步系统栏
+    LaunchedEffect(effectiveMode, isAnimating) {
+        if (!isAnimating) onEffectiveModeChanged?.invoke(effectiveMode)
     }
 
     // 三种情况下都保持旧主题：
@@ -123,16 +151,16 @@ fun CircularRevealThemeHost(
     val displayMode by remember {
         derivedStateOf {
             when {
-                !isAnimating -> currentMode
-                !animationStarted -> currentMode
-                animProgress.value < 0.2f -> currentMode
+                !isAnimating -> effectiveModeState.value
+                !animationStarted -> effectiveModeState.value
+                animProgress.value < 0.2f -> effectiveModeState.value
                 else -> targetMode
             }
         }
     }
 
     CompositionLocalProvider(
-        LocalThemeMode provides themeModeState,
+        LocalThemeMode provides effectiveModeState,
         LocalThemeReveal provides controller
     ) {
         Box(Modifier.fillMaxSize()) {

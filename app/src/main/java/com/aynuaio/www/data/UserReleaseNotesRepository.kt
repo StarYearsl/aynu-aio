@@ -34,7 +34,7 @@ object UserReleaseNotesRepository {
                 currentCoroutineContext().ensureActive()
                 val request = Request.Builder().url(url)
                     .header("Cache-Control", "no-cache")
-                    .header("Accept", "application/vnd.github.raw+json").build()
+                    .header("Accept", "text/plain").build()
                 client.newCall(request).execute().use { response ->
                     val source = response.body?.source()
                     if (!response.isSuccessful || source == null) {

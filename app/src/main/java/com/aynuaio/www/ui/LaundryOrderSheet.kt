@@ -11,8 +11,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.X
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -243,7 +243,7 @@ private fun SheetHeader(
             }
         }
         IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Default.Close, contentDescription = "关闭", tint = AppColors.TextSecondary, modifier = Modifier.size(18.dp))
+            Icon(Lucide.X, contentDescription = "关闭", tint = AppColors.TextSecondary, modifier = Modifier.size(18.dp))
         }
     }
 }

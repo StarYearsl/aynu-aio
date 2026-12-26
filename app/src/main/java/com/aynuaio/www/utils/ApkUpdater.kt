@@ -12,7 +12,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
-import com.google.gson.JsonParser
 import com.aynuaio.www.BuildConfig
 import com.aynuaio.www.api.SharedHttpClient
 import com.aynuaio.www.api.executeCancellable
@@ -106,7 +105,7 @@ object ApkUpdater {
         url: String,
         fileName: String,
         expectedSize: Long = 0L,
-        releaseTag: String? = null
+        expectedSha256: String? = null
     ) {
         if (isDownloading) return
         val app = context.applicationContext
@@ -117,11 +116,6 @@ object ApkUpdater {
 
         job = scope.launch {
             try {
-                // GitHub 的 digest 是可选字段，镜像下载也可能遇到 GitHub API 不通，
-                // 因此取不到时只降级到安装前的签名校验，不能让 Gitee 用户无法更新。
-                val expectedSha256 = releaseTag
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { fetchExpectedSha256(it, fileName) }
                 val file = download(app, url, fileName, expectedSize, expectedSha256) { done, total, pct ->
                     withContext(Dispatchers.Main.immediate) {
                         if (myAttempt == attempt.get()) {
@@ -165,7 +159,7 @@ object ApkUpdater {
         expectedSha256: String?,
         onProgress: suspend (Long, Long, Int) -> Unit
     ): File {
-        // ⚠️ `fileName` 是 GitHub / Gitee Release 附件名，属于**远端可控输入**，
+        // ⚠️ `fileName` 是 GitLab Release 附件名，属于**远端可控输入**，
         // 不能直接拿去拼路径。`File(...).name` 会剥掉目录部分；
         // 再显式拒绝反斜杠——Android 上它不是分隔符，`File().name` 不会处理，
         // 留着等于给构造畸形路径留口子。
@@ -179,7 +173,7 @@ object ApkUpdater {
 
         // 用户重复点下载时，完整的同版本包可以直接复用；摘要存在时一并校验，
         // 避免同长度但内容已损坏的缓存被误判为可安装。
-        if (target.exists() && target.length() > 0 &&
+        if ((expectedSize > 0 || expectedSha256 != null) && target.exists() && target.length() > 0 &&
             (expectedSize <= 0 || target.length() == expectedSize) &&
             (expectedSha256 == null || sha256(target) == expectedSha256)
         ) {
@@ -262,34 +256,6 @@ object ApkUpdater {
         return target
     }
 
-    private suspend fun fetchExpectedSha256(releaseTag: String, fileName: String): String? {
-        val req = Request.Builder()
-            .url("https://api.github.com/repos/StarYearsl/aynu-aio/releases/tags/${Uri.encode(releaseTag)}")
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "aynu-aio-Android")
-            .build()
-        return try {
-            client.newCall(req).executeCancellable { resp ->
-                if (!resp.isSuccessful) return null
-                val json = resp.body?.string() ?: return null
-                val assets = JsonParser.parseString(json).asJsonObject.getAsJsonArray("assets")
-                    ?: return null
-                val digest = assets
-                    .map { it.asJsonObject }
-                    .firstOrNull { it.get("name")?.asString == fileName }
-                    ?.get("digest")?.asString
-                    ?: return null
-                digest.substringAfter("sha256:", "")
-                    .lowercase()
-                    .takeIf { it.matches(Regex("[0-9a-f]{64}")) }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     private fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
@@ -312,7 +278,7 @@ object ApkUpdater {
         val m = e.message.orEmpty()
         return when {
             m.contains("Unable to resolve host", true) ||
-                m.contains("No address associated", true) -> "无法连接 GitHub，请检查网络后重试"
+                m.contains("No address associated", true) -> "无法连接 GitLab，请检查网络后重试"
             m.contains("timeout", true) || m.contains("timed out", true) -> "下载超时，请检查网络后重试"
             m.contains("Network is unreachable", true) -> "网络不可用"
             m.startsWith("HTTP ") -> "更新包下载失败（服务器返回 $m）"

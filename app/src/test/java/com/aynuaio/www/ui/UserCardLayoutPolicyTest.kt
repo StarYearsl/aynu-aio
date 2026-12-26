@@ -6,9 +6,9 @@ import org.junit.Test
 
 class UserCardLayoutPolicyTest {
     @Test
-    fun `profile page has two default account cards`() {
+    fun `profile page has three default account cards`() {
         assertEquals(
-            listOf(UserCardType.ACCOUNT, UserCardType.UJING_ACCOUNT),
+            listOf(UserCardType.ACCOUNT, UserCardType.UJING_ACCOUNT, UserCardType.ACADEMIC),
             UserCardLayoutPolicy.profileDefaults
         )
     }
@@ -25,7 +25,7 @@ class UserCardLayoutPolicyTest {
             result.settings
         )
         assertEquals(
-            listOf(UserCardType.TREND),
+            listOf(UserCardType.ELECTRICITY),
             result.features
         )
     }
@@ -35,7 +35,7 @@ class UserCardLayoutPolicyTest {
         val defaults = UserCardLayoutPolicy.restorePages("", "", "", null)
         val result = UserCardLayoutPolicy.moveToSettings(UserCardType.ACCOUNT, defaults)
 
-        assertEquals(listOf(UserCardType.UJING_ACCOUNT), result.profile)
+        assertEquals(listOf(UserCardType.UJING_ACCOUNT, UserCardType.ACADEMIC), result.profile)
         assertEquals(UserCardLayoutPolicy.settingsDefaults + UserCardType.ACCOUNT, result.settings)
         assertEquals(defaults.features, result.features)
     }
@@ -43,12 +43,12 @@ class UserCardLayoutPolicyTest {
     @Test
     fun `moving a card out then to profile before restart keeps it out of group`() {
         val defaults = UserCardLayoutPolicy.restorePages("", "", "", null)
-        val movedOut = UserCardLayoutPolicy.moveToSettings(UserCardType.TREND, defaults)
-        assertEquals(UserCardLayoutPolicy.settingsDefaults + UserCardType.TREND, movedOut.settings)
-        val result = UserCardLayoutPolicy.moveToProfile(UserCardType.TREND, movedOut)
-        assertEquals(UserCardLayoutPolicy.profileDefaults + UserCardType.TREND, result.profile)
+        val movedOut = UserCardLayoutPolicy.moveToSettings(UserCardType.ELECTRICITY, defaults)
+        assertEquals(UserCardLayoutPolicy.settingsDefaults + UserCardType.ELECTRICITY, movedOut.settings)
+        val result = UserCardLayoutPolicy.moveToProfile(UserCardType.ELECTRICITY, movedOut)
+        assertEquals(UserCardLayoutPolicy.profileDefaults + UserCardType.ELECTRICITY, result.profile)
         assertEquals(UserCardLayoutPolicy.settingsDefaults, result.settings)
-        assertEquals(defaults.features - UserCardType.TREND, result.features)
+        assertEquals(defaults.features - UserCardType.ELECTRICITY, result.features)
         assertEquals(result, reload(result))
     }
 
@@ -61,7 +61,7 @@ class UserCardLayoutPolicyTest {
             featureSaved = null
         )
 
-        assertEquals(listOf(UserCardType.LOG, UserCardType.UJING_ACCOUNT), result.profile)
+        assertEquals(listOf(UserCardType.LOG, UserCardType.UJING_ACCOUNT, UserCardType.ACADEMIC), result.profile)
         assertEquals(
             listOf(
                 UserCardType.FEATURE_MANAGEMENT,
@@ -83,7 +83,7 @@ class UserCardLayoutPolicyTest {
         )
 
         assertEquals(
-            listOf(UserCardType.ACCOUNT, UserCardType.UJING_ACCOUNT),
+            listOf(UserCardType.ACCOUNT, UserCardType.UJING_ACCOUNT, UserCardType.ACADEMIC),
             result.profile
         )
         assertEquals(
@@ -113,7 +113,7 @@ class UserCardLayoutPolicyTest {
             ),
             result.settings
         )
-        assertEquals(listOf(UserCardType.TREND), result.features)
+        assertEquals(listOf(UserCardType.ELECTRICITY), result.features)
         assertEquals(result, reload(result))
     }
 
@@ -128,9 +128,9 @@ class UserCardLayoutPolicyTest {
 
         assertEquals(emptyGroup, UserCardLayoutPolicy.moveToFeatures(UserCardType.LOG, emptyGroup))
 
-        val regrouped = UserCardLayoutPolicy.moveToFeatures(UserCardType.TREND, emptyGroup)
-        assertEquals(listOf(UserCardType.TREND), regrouped.features)
-        assertEquals(emptyGroup.settings - UserCardType.TREND, regrouped.settings)
+        val regrouped = UserCardLayoutPolicy.moveToFeatures(UserCardType.ELECTRICITY, emptyGroup)
+        assertEquals(listOf(UserCardType.ELECTRICITY), regrouped.features)
+        assertEquals(emptyGroup.settings - UserCardType.ELECTRICITY, regrouped.settings)
         assertEquals(regrouped, reload(regrouped))
     }
 

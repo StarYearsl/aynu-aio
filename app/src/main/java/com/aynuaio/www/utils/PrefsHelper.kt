@@ -7,6 +7,7 @@ import androidx.security.crypto.MasterKey
 import com.google.gson.Gson
 import com.aynuaio.www.data.BillHistoryCache
 import com.aynuaio.www.data.UseCodeQuota
+import com.aynuaio.www.data.PowerSnapshot
 import com.aynuaio.www.model.BillItem
 import org.json.JSONObject
 
@@ -218,27 +219,30 @@ object PrefsHelper {
     }
 
     var themeMode: String
-        get() = prefs.getString("themeMode", "LIGHT") ?: "LIGHT"
+        get() = prefs.getString("themeMode", "SYSTEM") ?: "SYSTEM"
         set(value) = prefs.edit().putString("themeMode", value).apply()
 
-    /**
-     * 下载更新包时是否走国内镜像（Gitee）。
-     *
-     * 默认开。大陆实测 GitHub 的 Release 附件约 100 KB/s，Gitee 约 2 MB/s，差近 20 倍。
-     * 但 Gitee 那边的仓库不如 GitHub 稳（审核、限流都可能让地址失效），
-     * 所以留个开关，镜像下不动时用户能切回 GitHub。
-     */
-    var useMirrorDownload: Boolean get() = prefs.getBoolean("useMirrorDownload", true)
-        set(v) = prefs.edit().putBoolean("useMirrorDownload", v).apply()
+    // 教务绑定不允许降级写入明文存储。
+    val verifiedStudent: String?
+        get() = encryptedPrefs?.getString("verifiedStudent", null)?.takeIf { it.matches(Regex("[0-9]{8,14}")) }
 
-    /**
-     * 「消费趋势」卡片（账单页那张统计图）是否显示。
-     *
-     * 开关放在「设置 → 消费趋势」卡片里，控制 [com.aynuaio.www.ui.SpendingTrendCard]
-     * 在账单页的显隐。默认开启。
-     */
-    var trendEnabled: Boolean get() = prefs.getBoolean("trendEnabled", true)
-        set(v) = prefs.edit().putBoolean("trendEnabled", v).apply()
+    internal fun saveVerifiedStudent(id: String?): Boolean {
+        val secure = encryptedPrefs ?: return false
+        secure.edit().remove("powerSnapshot").putString("verifiedStudent", id).apply()
+        return true
+    }
+
+    internal var powerSnapshot: PowerSnapshot?
+        get() = runCatching {
+            val json = encryptedPrefs?.getString("powerSnapshot", null) ?: return null
+            gson.fromJson(json, PowerSnapshot::class.java)
+        }.getOrNull()
+        set(value) {
+            encryptedPrefs?.edit()?.putString("powerSnapshot", value?.let { gson.toJson(it) })?.apply()
+        }
+
+    var electricityEnabled: Boolean get() = prefs.getBoolean("electricityEnabled", true)
+        set(v) = prefs.edit().putBoolean("electricityEnabled", v).apply()
 
     /**
      * 消费趋势卡片的视图状态（跨会话保留）。

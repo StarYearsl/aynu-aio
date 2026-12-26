@@ -2,6 +2,9 @@ package com.aynuaio.www.ui
 
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +35,23 @@ internal fun outlinedLabelInset(): Dp = with(LocalDensity.current) { 8.sp.toDp()
 @Composable
 internal fun outlinedBodyHeight(): Dp =
     maxOf(56.dp, 32.dp + with(LocalDensity.current) { 24.sp.toDp() })
+
+@Composable
+internal fun VerificationCodeRow(
+    spacing: Dp,
+    field: @Composable (Modifier) -> Unit,
+    send: @Composable (Modifier) -> Unit
+) {
+    val labelInset = outlinedLabelInset()
+    val outlineHeight = outlinedBodyHeight()
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(spacing)
+    ) {
+        field(Modifier.weight(1f))
+        send(Modifier.padding(top = labelInset).height(outlineHeight))
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

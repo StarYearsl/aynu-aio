@@ -114,17 +114,7 @@ class MainViewModel : ViewModel() {
     var schoolName by mutableStateOf(PrefsHelper.schoolName)
         private set
 
-    /** 洗澡页「消费趋势」卡片开关（响应式，常驻页与设置页即时同步）。 */
-    var trendEnabled by mutableStateOf(if (PrefsHelper.isInitialized) PrefsHelper.trendEnabled else true)
-        private set
-
-    fun updateTrendEnabled(enabled: Boolean) {
-        if (trendEnabled == enabled) return
-        trendEnabled = enabled
-        viewModelScope.launch(Dispatchers.IO) {
-            if (PrefsHelper.isInitialized) PrefsHelper.trendEnabled = enabled
-        }
-    }
+    internal val electricity = ElectricityState(viewModelScope)
 
     override fun onCleared() {
         super.onCleared()

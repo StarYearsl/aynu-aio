@@ -15,10 +15,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.ExperimentalMaterialApi
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
@@ -29,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -40,9 +35,14 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import com.aynuaio.www.R
 import com.aynuaio.www.model.LaundryUiStatus
 import com.aynuaio.www.model.SavedWasher
+import com.composables.icons.lucide.EllipsisVertical
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Plus
+import com.composables.icons.lucide.RefreshCw
+import com.composables.icons.lucide.ScanQrCode
+import com.composables.icons.lucide.WashingMachine
 import com.aynuaio.www.model.UjingDeviceTypes
 import com.aynuaio.www.model.UjingOrderActionPolicy
 import com.aynuaio.www.model.UjingOrderBrief
@@ -190,7 +190,7 @@ fun LaundryScreen(
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            Icons.Default.Add,
+                            Lucide.Plus,
                             contentDescription = "手动输入二维码",
                             tint = AppColors.TextSecondary,
                             modifier = Modifier.size(20.dp)
@@ -207,7 +207,7 @@ fun LaundryScreen(
                                 )
                             } else {
                                 Icon(
-                                    painterResource(R.drawable.ic_qr_code_scanner),
+                                    Lucide.ScanQrCode,
                                     contentDescription = null,
                                     tint = AppColors.Accent,
                                     modifier = Modifier.size(15.dp)
@@ -296,7 +296,7 @@ fun LaundryScreen(
                                 )
                             } else {
                                 Icon(
-                                    Icons.Default.Refresh,
+                                    Lucide.RefreshCw,
                                     contentDescription = null,
                                     tint = AppColors.Accent,
                                     modifier = Modifier.size(14.dp)
@@ -361,7 +361,7 @@ fun LaundryScreen(
                             )
                         } else {
                             Icon(
-                                Icons.Default.Refresh,
+                                Lucide.RefreshCw,
                                 contentDescription = null,
                                 tint = AppColors.Accent,
                                 modifier = Modifier.size(14.dp)
@@ -773,7 +773,7 @@ private fun EmptyWasherCard(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    painterResource(R.drawable.ic_local_laundry_service),
+                    Lucide.WashingMachine,
                     contentDescription = null,
                     tint = AppColors.Accent,
                     modifier = Modifier.size(28.dp)
@@ -801,7 +801,7 @@ private fun EmptyWasherCard(
                 colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent)
             ) {
                 Icon(
-                    painterResource(R.drawable.ic_qr_code_scanner),
+                    Lucide.ScanQrCode,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp)
                 )
@@ -938,10 +938,10 @@ private fun WasherDeviceCard(
                             )
                         } else {
                             Icon(
-                                Icons.Default.Refresh,
+                                Lucide.RefreshCw,
                                 contentDescription = "刷新这台洗衣机",
                                 tint = AppColors.Accent,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -950,7 +950,7 @@ private fun WasherDeviceCard(
                         modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
-                            Icons.Default.MoreVert,
+                            Lucide.EllipsisVertical,
                             contentDescription = "更多操作",
                             tint = AppColors.TextSecondary,
                             modifier = Modifier.size(17.dp)

@@ -23,18 +23,21 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.composables.icons.lucide.ArrowLeft
+import com.composables.icons.lucide.Flashlight
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.SquarePen
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,11 +54,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -67,11 +70,11 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.aynuaio.www.R
 import com.aynuaio.www.ui.theme.LaundryDarkAccent
 import com.aynuaio.www.ui.theme.LinYuThemeSpecific
 import com.aynuaio.www.ui.theme.PageAccent
-import com.aynuaio.www.ui.theme.ThemeMode
+import com.aynuaio.www.ui.theme.parseThemePreference
+import com.aynuaio.www.ui.theme.resolve
 import com.aynuaio.www.utils.PrefsHelper
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.ResultPoint
@@ -104,13 +107,10 @@ class QrScannerActivity : ComponentActivity() {
         )
 
         val hasFlash = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)
-        val themeMode = try {
-            ThemeMode.valueOf(PrefsHelper.themeMode)
-        } catch (_: Exception) {
-            ThemeMode.LIGHT
-        }
+        val themePreference = parseThemePreference(PrefsHelper.themeMode)
 
         setContent {
+            val themeMode = themePreference.resolve(isSystemInDarkTheme())
             LinYuThemeSpecific(mode = themeMode, pageAccent = PageAccent.GREEN) {
                 QrScannerScreen(
                     lifecycle = lifecycle,
@@ -328,7 +328,7 @@ private fun QrScannerScreen(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        imageVector = Lucide.ArrowLeft,
                         contentDescription = "返回",
                         tint = Color.White,
                         modifier = Modifier.size(20.dp)
@@ -544,7 +544,7 @@ private fun ScannerBottomCapsule(
         ) {
             if (hasFlash) {
                 ScannerCapsuleAction(
-                    iconRes = R.drawable.ic_flashlight,
+                    icon = Lucide.Flashlight,
                     label = if (torchOn) "关闭照明" else "手电筒",
                     active = torchOn,
                     accentColor = accentColor,
@@ -552,7 +552,7 @@ private fun ScannerBottomCapsule(
                 )
             }
             ScannerCapsuleAction(
-                iconRes = R.drawable.ic_edit_square,
+                icon = Lucide.SquarePen,
                 label = "手动输入",
                 active = false,
                 accentColor = accentColor,
@@ -564,7 +564,7 @@ private fun ScannerBottomCapsule(
 
 @Composable
 private fun ScannerCapsuleAction(
-    iconRes: Int,
+    icon: ImageVector,
     label: String,
     active: Boolean,
     accentColor: Color,
@@ -587,7 +587,7 @@ private fun ScannerCapsuleAction(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            painter = painterResource(iconRes),
+            imageVector = icon,
             contentDescription = null,
             tint = contentColor,
             modifier = Modifier.size(16.dp)

@@ -1,5 +1,7 @@
 package com.aynuaio.www.ui.theme
 
+import android.content.Context
+import android.content.res.Configuration
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.material.ripple
 import androidx.compose.material3.MaterialTheme
@@ -10,19 +12,43 @@ import androidx.compose.ui.graphics.Color
 
 enum class ThemeMode { LIGHT, DARK }
 
-/** 功能页主题色：洗衣（清新绿） / 洗澡（经典蓝） */
-enum class PageAccent { GREEN, BLUE }
+/** 用户选择的主题偏好：跟随系统 / 固定浅色 / 固定深色 */
+enum class ThemePreference { SYSTEM, LIGHT, DARK }
+
+fun parseThemePreference(raw: String?): ThemePreference = when (raw?.trim()?.uppercase()) {
+    "LIGHT" -> ThemePreference.LIGHT
+    "DARK" -> ThemePreference.DARK
+    else -> ThemePreference.SYSTEM
+}
+
+fun ThemePreference.resolve(isSystemDark: Boolean): ThemeMode = when (this) {
+    ThemePreference.SYSTEM -> if (isSystemDark) ThemeMode.DARK else ThemeMode.LIGHT
+    ThemePreference.LIGHT -> ThemeMode.LIGHT
+    ThemePreference.DARK -> ThemeMode.DARK
+}
+
+fun Context.isSystemDarkMode(): Boolean =
+    (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+/** 功能页主题色：洗衣（清新绿） / 洗澡（经典蓝） / 电费（浅黄） */
+enum class PageAccent { GREEN, BLUE, YELLOW }
 
 /**
  * 计算当前页面应使用的主题色：
  * - Tab 0（洗衣）-> 清新绿
  * - Tab 1（洗澡）-> 经典蓝
+ * - Tab 3（电费）-> 浅黄，位于我的左侧
  * - Tab 2（我的）-> 跟随上一个停留的功能页主题色
  */
 fun resolvePageAccent(currentTab: Int, lastServiceTab: Int): PageAccent = when (currentTab) {
     0 -> PageAccent.GREEN
     1 -> PageAccent.BLUE
-    else -> if (lastServiceTab == 1) PageAccent.BLUE else PageAccent.GREEN
+    3 -> PageAccent.YELLOW
+    else -> when (lastServiceTab) {
+        3 -> PageAccent.YELLOW
+        1 -> PageAccent.BLUE
+        else -> PageAccent.GREEN
+    }
 }
 
 // ── 页面主题强调色 ──
@@ -101,10 +127,12 @@ object AppColors {
 
 fun resolveAccentColor(dark: Boolean, pageAccent: PageAccent): Color = when (pageAccent) {
     PageAccent.GREEN -> if (dark) LaundryDarkAccent else LaundryLightAccent
+    PageAccent.YELLOW -> if (dark) Color(0xFFFFDF81) else Color(0xFFFFE28A)
     PageAccent.BLUE -> if (dark) ShowerDarkAccent else ShowerLightAccent
 }
 
 fun resolveOnPrimaryColor(dark: Boolean, pageAccent: PageAccent): Color = when {
+    pageAccent == PageAccent.YELLOW -> Color(0xFF422F00)
     !dark -> Color.White
     pageAccent == PageAccent.GREEN -> LaundryDarkOnPrimary
     else -> ShowerDarkOnPrimary

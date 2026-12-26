@@ -28,6 +28,9 @@
 -dontwarn sun.misc.**
 -keep class com.aynuaio.www.model.** { *; }
 -keep class com.aynuaio.www.api.UserProjectItem { *; }
+-keep class com.aynuaio.www.data.PowerSnapshot { *; }
+-keep class com.aynuaio.www.data.PowerReading { *; }
+-keep class com.aynuaio.www.data.PowerDay { *; }
 -keep class com.aynuaio.www.data.UseCodeQuota { *; }
 -keep class com.aynuaio.www.data.ProjectAccountsSnapshot { *; }
 -keep class com.google.gson.reflect.TypeToken { *; }

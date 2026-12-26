@@ -29,7 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
+import com.composables.icons.lucide.ChevronRight
+import com.composables.icons.lucide.Lucide
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,7 +38,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import com.aynuaio.www.R
 import com.aynuaio.www.data.BalanceEstimator
 import com.aynuaio.www.model.BillDTO
 import com.aynuaio.www.model.BillItem
@@ -49,25 +49,31 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterialApi::class)
 @Composable
-fun WalletScreen(viewModel: MainViewModel) {
+fun WalletScreen(
+    viewModel: MainViewModel,
+    isLoggedIn: Boolean = true,
+    onRequestLogin: () -> Unit = {}
+) {
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) {
-        viewModel.refreshWallet()
-        viewModel.loadUseCode()
-        viewModel.loadBills()
-        viewModel.loadSchoolName()
-        viewModel.loadUnpaidBills()
+    LaunchedEffect(isLoggedIn) {
+        if (isLoggedIn) {
+            viewModel.refreshWallet()
+            viewModel.loadUseCode()
+            viewModel.loadBills()
+            viewModel.loadSchoolName()
+            viewModel.loadUnpaidBills()
+        }
     }
     var detailBill by remember { mutableStateOf<BillDTO?>(null) }
     // 待确认的代扣：(consumeDate, 金额)
     var pendingDeduct by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    val trendEnabled = viewModel.trendEnabled
 
     var pullRefreshing by remember { mutableStateOf(false) }
     val pullState = rememberPullRefreshState(
         refreshing = pullRefreshing,
         onRefresh = {
+            if (!isLoggedIn) return@rememberPullRefreshState
             pullRefreshing = true
             viewModel.pullRefresh()
             scope.launch {
@@ -101,6 +107,45 @@ fun WalletScreen(viewModel: MainViewModel) {
             }
             Spacer(Modifier.height(16.dp))
 
+            if (!isLoggedIn) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = AppColors.Card),
+                    border = BorderStroke(0.8.dp, AppColors.Accent.copy(alpha = 0.35f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "尚未登录趣智校园账号",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AppColors.TextPrimary
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "登录后可查看余额、使用码与消费账单",
+                                fontSize = 12.sp,
+                                color = AppColors.TextSecondary
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Button(
+                            onClick = onRequestLogin,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent)
+                        ) {
+                            Text("去登录", fontSize = 13.sp)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(100.dp))
+            } else {
             Card(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
@@ -142,13 +187,11 @@ fun WalletScreen(viewModel: MainViewModel) {
 
             Spacer(Modifier.height(24.dp))
 
-            if (trendEnabled) {
-                SpendingTrendCard(
-                    bills = viewModel.billHistory,
-                    loading = viewModel.isLoadingBills && viewModel.billHistory.isEmpty()
-                )
-                Spacer(Modifier.height(24.dp))
-            }
+            SpendingTrendCard(
+                bills = viewModel.billHistory,
+                loading = viewModel.isLoadingBills && viewModel.billHistory.isEmpty()
+            )
+            Spacer(Modifier.height(24.dp))
 
             UseCodeCard(useCode = viewModel.useCodeData, viewModel = viewModel)
             Spacer(Modifier.height(24.dp))
@@ -190,6 +233,7 @@ fun WalletScreen(viewModel: MainViewModel) {
             }
 
             Spacer(Modifier.height(100.dp)) // 底部留出悬浮导航栏空间
+            }
         }
 
         PullRefreshIndicator(
@@ -278,7 +322,7 @@ private fun AlipayRechargeButton(viewModel: MainViewModel) {
             maxLines = 1,
             softWrap = false
         )
-        Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(14.dp), tint = AppColors.Accent)
+        Icon(Lucide.ChevronRight, null, Modifier.size(14.dp), tint = AppColors.Accent)
     }
 }
 

@@ -4,8 +4,8 @@ package com.aynuaio.www.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.RefreshCw
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -268,8 +268,8 @@ internal fun UseCodeRedeemDialog(
                         enabled = UseCodePolicy.canGenerate(remainTimes, swapping || claiming),
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
-                        Icon(Icons.Default.Refresh, null, tint = AppColors.Accent,
-                            modifier = Modifier.size(18.dp))
+                        Icon(Lucide.RefreshCw, null, tint = AppColors.Accent,
+                            modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
                             if (swapping) "换码中"

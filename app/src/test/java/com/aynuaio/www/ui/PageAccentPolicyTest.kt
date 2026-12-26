@@ -24,4 +24,9 @@ class PageAccentPolicyTest {
         assertEquals(PageAccent.GREEN, resolvePageAccent(currentTab = 2, lastServiceTab = 0))
         assertEquals(PageAccent.BLUE, resolvePageAccent(currentTab = 2, lastServiceTab = 1))
     }
+
+    @Test fun electricityAndProfileUseYellow() {
+        assertEquals(PageAccent.YELLOW, resolvePageAccent(3, 0))
+        assertEquals(PageAccent.YELLOW, resolvePageAccent(2, 3))
+    }
 }

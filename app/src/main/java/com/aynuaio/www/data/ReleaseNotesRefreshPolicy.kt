@@ -22,7 +22,7 @@ data class ReleaseNotesResponse(val status: Int, val bytes: ByteArray)
 
 object UserReleaseNotesLoader {
     const val MAX_BYTES = 131_072
-    const val FALLBACK_URL = "https://api.github.com/repos/StarYearsl/aynu-aio/contents/app/src/main/assets/APP_CHANGELOG.md?ref=main"
+    const val FALLBACK_URL = "https://gitlab.com/api/v4/projects/90585645/repository/files/app%2Fsrc%2Fmain%2Fassets%2FAPP_CHANGELOG.md/raw?ref=main"
 
     suspend fun load(fetch: suspend (String) -> ReleaseNotesResponse): String? {
         for (url in listOf(UserReleaseNotes.REMOTE_URL, FALLBACK_URL)) {
@@ -34,7 +34,7 @@ object UserReleaseNotesLoader {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // 两个地址均为官方 GitHub 服务，不引入第三方镜像。
+                // 两个地址均为官方 GitLab 服务，不引入第三方镜像。
             }
         }
         return null

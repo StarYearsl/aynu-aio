@@ -3,7 +3,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Android-green.svg)](https://developer.android.com)
 [![Language](https://img.shields.io/badge/Language-Kotlin-blue.svg)](https://kotlinlang.org)
 [![UI](https://img.shields.io/badge/UI-Jetpack%20Compose-purple.svg)](https://developer.android.com/jetpack/compose)
-[![Version](https://img.shields.io/badge/Version-v26.12.30-orange.svg)](https://github.com/StarYearsl/aynu-aio/releases/latest)
+[![Version](https://img.shields.io/badge/Version-v26.12.30-orange.svg)](https://gitlab.com/staryears07/aynu-aio/-/releases/permalink/latest)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](#-%E8%AE%B8%E5%8F%AF%E8%AF%81)
 
 > 仅支持 Android（Android 8.0+ / `arm64-v8a`），包名：`com.aynuaio.www`
@@ -28,13 +28,19 @@
 - 🎫 **使用码管理** — 位于账单记录上方，支持使用码开关控制、换码预览与领取
 - 📋 **消费账单查询** — 合并近三个自然月消费记录，支持查看单笔账单详情（设备名、类型、金额、时间、订单号）及未支付账单手动补扣
 
+### ⚡ 电费
+
+- 电费页默认开启，可在设置中关闭。关闭后隐藏电费页和教务账号卡片，保留绑定。
+- 教务账号独立绑定，在本机加密保存已验证的学号，不保存密码。可在「我的」换绑或解绑。
+- 每天首次进入电费页自动刷新，当天再次进入读取本机加密缓存，也可随时下拉刷新。查询时，仅向完美校园（`xqh5.17wanxiao.com`）发送已通过教务验证的本人学号查询关联宿舍。展示剩余电量、已用电量、电价和近七天用电折线图。关闭电费页会停止查询，解绑或换绑会清空旧读数。
+
 ### 👤 我的与设置
 
-- 🪪 **双账号独立展示** — 趣智校园账号与 U净账号分为两张独立卡片展示与管理（支持更换手机号、修改密码、登录/切换 U净账号）
+- 🪪 **校园服务账号** — 趣智校园账号与 U净账号分为两张独立卡片展示与管理（支持更换手机号、修改密码、登录/切换 U净账号）
 - 🔐 **多种登录方式** — 支持短信验证码登录与密码登录（支持本机记住密码及系统自动填充）
 - 👥 **挤号检测** — 前台定时心跳检测趣智校园登录态，账号在别处登录时及时提醒
 - 🌓 **深浅主题** — 支持浅色 / 深色模式切换（圆形揭示动画）并自动保存
-- 🎛 **一体化设置与自定义布局** — 所有功能原生内置（无插件系统），支持自定义「我的」与「设置」页卡片顺序及显隐、消费趋势开关、运行日志查看/导出（敏感字段自动脱敏）、应用内检查并下载更新、本地 `EncryptedSharedPreferences` 加密存储
+- 🎛 **一体化设置与自定义布局** — 所有功能原生内置（无插件系统），支持自定义「我的」与「设置」页卡片顺序及显隐、电费页开关、运行日志查看/导出（敏感字段自动脱敏）、从 GitLab Release 检查并下载更新、本地 `EncryptedSharedPreferences` 加密存储
 
 ## 🛠 构建与测试
 

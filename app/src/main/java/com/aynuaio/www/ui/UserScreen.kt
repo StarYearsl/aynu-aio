@@ -17,15 +17,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.*
+import com.composables.icons.lucide.ArrowLeft
+import com.composables.icons.lucide.ArrowRight
+import com.composables.icons.lucide.Check
+import com.composables.icons.lucide.ChevronDown
+import com.composables.icons.lucide.ChevronUp
+import com.composables.icons.lucide.Eye
+import com.composables.icons.lucide.EyeOff
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Moon
+import com.composables.icons.lucide.Plus
+import com.composables.icons.lucide.Settings
+import com.composables.icons.lucide.Sun
+import com.composables.icons.lucide.SunMoon
+import com.composables.icons.lucide.TriangleAlert
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -48,7 +54,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -63,10 +68,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aynuaio.www.BuildConfig
-import com.aynuaio.www.R
 import com.aynuaio.www.utils.MD5Utils
-import com.aynuaio.www.api.GithubApi
-import com.aynuaio.www.api.GithubRelease
+import com.aynuaio.www.api.GitLabApi
+import com.aynuaio.www.api.GitLabRelease
 import com.aynuaio.www.api.NetworkModule
 import com.aynuaio.www.api.ProjectAuthContext
 import com.aynuaio.www.data.AuthRepository
@@ -76,9 +80,8 @@ import com.aynuaio.www.api.forgetPasswordSafe
 import com.aynuaio.www.api.updatePasswordSafe
 import com.aynuaio.www.api.updatePhoneSafe
 import com.aynuaio.www.ui.theme.AppColors
-import com.aynuaio.www.ui.theme.LocalThemeMode
 import com.aynuaio.www.ui.theme.LocalThemeReveal
-import com.aynuaio.www.ui.theme.ThemeMode
+import com.aynuaio.www.ui.theme.ThemePreference
 import com.aynuaio.www.utils.ApkDownloadState
 import com.aynuaio.www.utils.ApkInstallResult
 import com.aynuaio.www.utils.ApkUpdater
@@ -94,7 +97,8 @@ import kotlinx.coroutines.launch
 enum class UserCardType(val title: String) {
     ACCOUNT("趣智校园账号"),
     UJING_ACCOUNT("U净账号"),
-    TREND("消费趋势"),
+    ACADEMIC("教务账号"),
+    ELECTRICITY("展示电费页"),
     UPDATE("软件更新"),
     LOG("运行日志"),
     FEATURE_MANAGEMENT("开关管理")
@@ -105,12 +109,26 @@ private fun loadHiddenCards(value: String): Set<String> =
 
 private object UserPageCache {
     var latestReleaseFetched: Boolean = false
-    var latestRelease: GithubRelease? = null
+    var latestRelease: GitLabRelease? = null
+}
+
+private fun themePreferenceIcon(pref: ThemePreference): ImageVector = when (pref) {
+    ThemePreference.SYSTEM -> Lucide.SunMoon
+    ThemePreference.LIGHT -> Lucide.Sun
+    ThemePreference.DARK -> Lucide.Moon
+}
+
+private fun themePreferenceLabel(pref: ThemePreference): String = when (pref) {
+    ThemePreference.SYSTEM -> "跟随系统"
+    ThemePreference.LIGHT -> "浅色"
+    ThemePreference.DARK -> "深色"
 }
 
 @Composable
 fun UserScreen(
     phone: String,
+    isLoggedIn: Boolean = true,
+    onRequestLogin: () -> Unit = {},
     onLogout: () -> Unit,
     viewModel: MainViewModel? = null,
     laundryViewModel: LaundryViewModel? = null,
@@ -119,8 +137,10 @@ fun UserScreen(
     onEditModeChange: (Boolean) -> Unit,
     isActive: Boolean = true
 ) {
+    LaunchedEffect(isLoggedIn) {
+        if (isLoggedIn) viewModel?.loadAccountInfo()
+    }
     LaunchedEffect(Unit) {
-        viewModel?.loadAccountInfo()
         laundryViewModel?.syncFromStorageAsync()
     }
 
@@ -152,10 +172,17 @@ fun UserScreen(
             if (migrateLegacyLayout) legacyHiddenCards else loadHiddenCards(PrefsHelper.userSettingsHiddenCards)
         )
     }
-    val themeMode by LocalThemeMode.current
     val themeReveal = LocalThemeReveal.current
-    val iconMode = themeReveal.pendingMode ?: themeMode
+    val iconPreference = themeReveal.pendingPreference ?: themeReveal.currentPreference
     var themeButtonBounds by remember { mutableStateOf(Rect.Zero) }
+    var showThemeMenu by remember { mutableStateOf(false) }
+
+    // 电费关闭时，拖动其他卡片仍保留教务账号原来的位置。
+    fun reordered(original: List<UserCardType>, visible: List<UserCardType>): List<UserCardType> {
+        val index = original.indexOf(UserCardType.ACADEMIC)
+        if (index < 0 || UserCardType.ACADEMIC in visible) return visible
+        return visible.toMutableList().apply { add(index.coerceAtMost(size), UserCardType.ACADEMIC) }
+    }
 
     fun saveLayout(updated: UserCardLayoutPolicy.CardPages = pages) {
         pages = updated
@@ -175,14 +202,16 @@ fun UserScreen(
     if (showSettings) {
         SettingsScreen(
             phone = phone,
+            isLoggedIn = isLoggedIn,
+            onRequestLogin = onRequestLogin,
             viewModel = viewModel,
             laundryViewModel = laundryViewModel,
             editMode = editMode,
             onEditModeChange = onEditModeChange,
-            cardOrder = pages.settings,
+            cardOrder = pages.settings.filter { it != UserCardType.ACADEMIC || viewModel?.electricity?.enabled == true },
             featureOrder = pages.features,
             hiddenCards = settingsHiddenCards,
-            onCardOrderChange = { saveLayout(pages.copy(settings = it)) },
+            onCardOrderChange = { saveLayout(pages.copy(settings = reordered(pages.settings, it))) },
             onFeatureOrderChange = { saveLayout(pages.copy(features = it)) },
             onHiddenCardsChange = {
                 settingsHiddenCards = it
@@ -214,22 +243,69 @@ fun UserScreen(
                 fontWeight = FontWeight.Bold, color = AppColors.TextPrimary)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 EditModeButton(editMode, onClick = { onEditModeChange(!editMode) })
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .onGloballyPositioned { themeButtonBounds = it.boundsInRoot() }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            role = Role.Button,
-                            onClickLabel = if (iconMode == ThemeMode.DARK) "切换浅色" else "切换深色"
-                        ) { themeReveal.toggle(themeButtonBounds) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(if (iconMode == ThemeMode.DARK) "🌙" else "☀️", fontSize = 20.sp)
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .onGloballyPositioned { themeButtonBounds = it.boundsInRoot() }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                                onClickLabel = "选择主题"
+                            ) { showThemeMenu = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            themePreferenceIcon(iconPreference),
+                            contentDescription = "选择主题",
+                            tint = AppColors.TextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showThemeMenu,
+                        onDismissRequest = { showThemeMenu = false },
+                        shape = RoundedCornerShape(14.dp),
+                        containerColor = AppColors.SolidSurface
+                    ) {
+                        ThemePreference.values().forEach { pref ->
+                            val selected = pref == iconPreference
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        themePreferenceIcon(pref),
+                                        contentDescription = null,
+                                        tint = if (selected) AppColors.Accent else AppColors.TextSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        themePreferenceLabel(pref),
+                                        color = if (selected) AppColors.Accent else AppColors.TextPrimary
+                                    )
+                                },
+                                trailingIcon = if (selected) {
+                                    {
+                                        Icon(
+                                            Lucide.Check,
+                                            contentDescription = null,
+                                            tint = AppColors.Accent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    showThemeMenu = false
+                                    themeReveal.select(pref, themeButtonBounds)
+                                }
+                            )
+                        }
+                    }
                 }
                 IconButton(onClick = { showSettings = true }) {
-                    Icon(Icons.Default.Settings, contentDescription = "打开设置", tint = AppColors.TextSecondary)
+                    Icon(Lucide.Settings, contentDescription = "打开设置", tint = AppColors.TextSecondary, modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -240,14 +316,14 @@ fun UserScreen(
         }
         EditableUserCardList(
             editMode = editMode,
-            order = pages.profile,
+            order = pages.profile.filter { it != UserCardType.ACADEMIC || viewModel?.electricity?.enabled == true },
             hiddenCards = profileHiddenCards,
-            onOrderChange = { saveLayout(pages.copy(profile = it)) },
+            onOrderChange = { saveLayout(pages.copy(profile = reordered(pages.profile, it))) },
             onHiddenCardsChange = {
                 profileHiddenCards = it
                 saveLayout()
             },
-            moveIcon = Icons.AutoMirrored.Filled.ArrowForward,
+            moveIcon = Lucide.ArrowRight,
             moveDescription = "移到设置页面",
             onMove = { type ->
                 profileHiddenCards = profileHiddenCards - type.name
@@ -255,7 +331,7 @@ fun UserScreen(
                 saveLayout(UserCardLayoutPolicy.moveToSettings(type, pages))
             }
         ) { type ->
-            UserCardContent(type, phone, viewModel, laundryViewModel, { showLogViewer = true })
+            UserCardContent(type, phone, isLoggedIn, onRequestLogin, viewModel, laundryViewModel, { showLogViewer = true })
         }
         Spacer(Modifier.height(100.dp)) // 底部留出悬浮导航栏空间
     }
@@ -287,7 +363,12 @@ private fun PlaintextStorageWarning() {
             modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.Top
         ) {
-            Text("⚠️", fontSize = 18.sp)
+            Icon(
+                Lucide.TriangleAlert,
+                contentDescription = null,
+                tint = AppColors.Danger,
+                modifier = Modifier.size(20.dp)
+            )
             Spacer(Modifier.width(10.dp))
             Column {
                 Text(
@@ -312,6 +393,8 @@ private fun PlaintextStorageWarning() {
 @Composable
 private fun SettingsScreen(
     phone: String,
+    isLoggedIn: Boolean,
+    onRequestLogin: () -> Unit,
     viewModel: MainViewModel?,
     laundryViewModel: LaundryViewModel?,
     editMode: Boolean,
@@ -342,7 +425,7 @@ private fun SettingsScreen(
             hiddenCards = hiddenCards,
             onOrderChange = onCardOrderChange,
             onHiddenCardsChange = onHiddenCardsChange,
-            moveIcon = Icons.AutoMirrored.Filled.ArrowBack,
+            moveIcon = Lucide.ArrowLeft,
             moveDescription = "移到我的页面",
             onMove = onMoveToProfile,
             onMoveIntoFeatures = onMoveIntoFeatures
@@ -370,9 +453,10 @@ private fun SettingsScreen(
                             )
                             if (!editMode) {
                                 Icon(
-                                    if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                    if (expanded) Lucide.ChevronUp else Lucide.ChevronDown,
                                     contentDescription = if (expanded) "折叠开关管理" else "展开开关管理",
-                                    tint = AppColors.TextSecondary
+                                    tint = AppColors.TextSecondary,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -390,26 +474,28 @@ private fun SettingsScreen(
                                 hiddenCards = hiddenCards,
                                 onOrderChange = onFeatureOrderChange,
                                 onHiddenCardsChange = onHiddenCardsChange,
-                                moveIcon = Icons.AutoMirrored.Filled.ArrowForward,
+                                moveIcon = Lucide.ArrowRight,
                                 moveDescription = "移出开关管理",
                                 onMove = onMoveOutOfFeatures,
                                 spacing = 8.dp
                             ) { feature ->
-                                UserCardContent(feature, phone, viewModel, laundryViewModel, onShowLog)
+                                UserCardContent(feature, phone, isLoggedIn, onRequestLogin, viewModel, laundryViewModel, onShowLog)
                             }
                         }
                     }
                 }
             } else {
-                UserCardContent(type, phone, viewModel, laundryViewModel, onShowLog)
+                UserCardContent(type, phone, isLoggedIn, onRequestLogin, viewModel, laundryViewModel, onShowLog)
             }
         }
-        OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = AppColors.Danger)) {
-            Text("退出登录")
+        if (isLoggedIn || laundryViewModel?.ujingLoggedIn == true) {
+            OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = AppColors.Danger)) {
+                Text("退出登录")
+            }
+            Spacer(Modifier.height(8.dp))
         }
-        Spacer(Modifier.height(8.dp))
         Text("安师大杂烩 v${BuildConfig.VERSION_NAME} · aynu-aio",
             color = AppColors.TextSecondary, fontSize = 12.sp)
         Spacer(Modifier.height(24.dp))
@@ -421,12 +507,12 @@ internal fun SettingsPageHeader(
     title: String,
     onBack: () -> Unit,
     backLabel: String = "返回",
-    backIcon: ImageVector = Icons.AutoMirrored.Filled.ArrowBack,
+    backIcon: ImageVector = Lucide.ArrowLeft,
     actions: @Composable RowScope.() -> Unit
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) {
-            Icon(backIcon, backLabel, tint = AppColors.TextPrimary)
+            Icon(backIcon, backLabel, tint = AppColors.TextPrimary, modifier = Modifier.size(20.dp))
         }
         Text(title, Modifier.weight(1f).reportToastPageTitleCenter(), fontSize = 22.sp, fontWeight = FontWeight.Bold,
             color = AppColors.TextPrimary)
@@ -438,14 +524,17 @@ internal fun SettingsPageHeader(
 private fun UserCardContent(
     type: UserCardType,
     phone: String,
+    isLoggedIn: Boolean,
+    onRequestLogin: () -> Unit,
     viewModel: MainViewModel?,
     laundryViewModel: LaundryViewModel?,
     onShowLog: () -> Unit
 ) {
     when (type) {
-        UserCardType.ACCOUNT -> AccountCard(phone, viewModel)
+        UserCardType.ACCOUNT -> AccountCard(phone, isLoggedIn, onRequestLogin, viewModel)
         UserCardType.UJING_ACCOUNT -> UjingAccountCard(phone, viewModel, laundryViewModel)
-        UserCardType.TREND -> TrendToggleCard(viewModel)
+        UserCardType.ELECTRICITY -> viewModel?.let { ElectricityToggleCard(it.electricity) }
+        UserCardType.ACADEMIC -> viewModel?.let { AcademicCard(it.electricity) }
         UserCardType.LOG -> LogCard(onShowLog)
         UserCardType.UPDATE -> UpdateCard()
         UserCardType.FEATURE_MANAGEMENT -> Unit
@@ -544,29 +633,30 @@ private fun EditableCardSlot(
                 )
                 if (onMoveIntoFeatures != null) {
                     IconButton(onClick = onMoveIntoFeatures, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.Add, "移入开关管理", tint = AppColors.Accent)
+                        Icon(Lucide.Plus, "移入开关管理", tint = AppColors.Accent, modifier = Modifier.size(18.dp))
                     }
                 }
                 if (onMoveToOtherPage != null) {
                     IconButton(onClick = onMoveToOtherPage, modifier = Modifier.size(34.dp)) {
-                        Icon(moveToOtherPageIcon, moveToOtherPageDescription, tint = AppColors.Accent)
+                        Icon(moveToOtherPageIcon, moveToOtherPageDescription, tint = AppColors.Accent, modifier = Modifier.size(18.dp))
                     }
                 }
                 IconButton(onClick = onMoveUp, enabled = canMoveUp, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.KeyboardArrowUp, "上移",
-                        tint = if (canMoveUp) AppColors.Accent else AppColors.TextSecondary.copy(alpha = 0.3f))
+                    Icon(Lucide.ChevronUp, "上移",
+                        tint = if (canMoveUp) AppColors.Accent else AppColors.TextSecondary.copy(alpha = 0.3f),
+                        modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = onMoveDown, enabled = canMoveDown, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.KeyboardArrowDown, "下移",
-                        tint = if (canMoveDown) AppColors.Accent else AppColors.TextSecondary.copy(alpha = 0.3f))
+                    Icon(Lucide.ChevronDown, "下移",
+                        tint = if (canMoveDown) AppColors.Accent else AppColors.TextSecondary.copy(alpha = 0.3f),
+                        modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = onToggleHide, modifier = Modifier.size(34.dp)) {
                     Icon(
-                        painterResource(
-                            if (isHidden) R.drawable.ic_visibility else R.drawable.ic_visibility_off
-                        ),
+                        if (isHidden) Lucide.Eye else Lucide.EyeOff,
                         if (isHidden) "显示" else "隐藏",
-                        tint = if (isHidden) AppColors.Success else AppColors.TextSecondary
+                        tint = if (isHidden) AppColors.Success else AppColors.TextSecondary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -581,6 +671,8 @@ private fun EditableCardSlot(
 @Composable
 private fun AccountCard(
     phone: String,
+    isLoggedIn: Boolean,
+    onRequestLogin: () -> Unit,
     viewModel: MainViewModel?
 ) {
     var showChangePhone by remember { mutableStateOf(false) }
@@ -598,13 +690,27 @@ private fun AccountCard(
 
     BaseCard {
         Column(Modifier.padding(20.dp)) {
-            Text(
-                "趣智校园账号",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = AppColors.TextPrimary
-            )
-            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "趣智校园账号",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.TextPrimary
+                )
+                if (!isLoggedIn) {
+                    Button(onClick = onRequestLogin) {
+                        Text("登录")
+                    }
+                }
+            }
+            Spacer(Modifier.height(if (isLoggedIn) 12.dp else 8.dp))
+            if (!isLoggedIn) {
+                InfoRow("账户", "未登录")
+            } else {
             // 首次没有缓存时保留四行，避免先只显示账户、随后突然撑高卡片。
             if (viewModel?.accountInfoLoaded == false) {
                 listOf("姓名", "账户", "学校", "学号").forEachIndexed { index, label ->
@@ -647,6 +753,7 @@ private fun AccountCard(
                     }
                 }
             }
+            }
         }
     }
 
@@ -688,12 +795,8 @@ private fun UjingAccountCard(
                     fontWeight = FontWeight.SemiBold,
                     color = AppColors.TextPrimary
                 )
-                TextButton(onClick = { showUjingLogin = true }) {
-                    Text(
-                        if (ujingLoggedIn) "切换U净" else "登录U净",
-                        fontSize = 13.sp,
-                        color = AppColors.Accent
-                    )
+                Button(onClick = { showUjingLogin = true }) {
+                    Text(if (ujingLoggedIn) "切换U净" else "登录U净")
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -737,7 +840,7 @@ internal fun CollapsibleHeader(
         Text(title, fontSize = 13.sp, color = AppColors.Accent,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp), textAlign = TextAlign.Center)
         Icon(
-            if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+            if (expanded) Lucide.ChevronUp else Lucide.ChevronDown,
             null, tint = AppColors.Accent, modifier = Modifier.size(18.dp).align(Alignment.CenterEnd)
         )
     }
@@ -790,14 +893,14 @@ private fun UpdateCard() {
     val hasUpdate = latestTag != null && ApkUpdater.isNewer(latestTag, currentVersion)
     val downloadState = ApkUpdater.state
 
-    // 打开卡片即自动检测一次（已拉取过则跳过）；检查更新主逻辑只以 /releases/latest 为准
+    // 打开卡片即自动检测一次（已拉取过则跳过）；检查更新主逻辑只以 /releases/permalink/latest 为准
     fun doCheck(force: Boolean = false) {
         if (checking) return
         checking = true
         scope.launch {
             try {
                 val notesTask = async { releaseNotes = UserReleaseNotesRepository.refresh(context.applicationContext, force) }
-                val latest = GithubApi.fetchLatestRelease()
+                val latest = GitLabApi.fetchLatestRelease()
                 UserPageCache.latestRelease = latest
                 UserPageCache.latestReleaseFetched = true
                 latestRelease = latest
@@ -835,6 +938,7 @@ private fun UpdateCard() {
                 checking -> "正在检测更新…" to AppColors.TextSecondary
                 !checkedOnce -> "正在检测更新…" to AppColors.TextSecondary
                 latestRelease == null -> "检查更新失败，请重试" to AppColors.Warning
+                hasUpdate && latestRelease?.apkAsset == null -> "发现新版本 $latestTag，安装包暂未提供" to AppColors.Warning
                 hasUpdate -> "发现新版本 $latestTag" to AppColors.Accent
                 else -> "当前已是最新版本" to AppColors.Success
             }
@@ -842,14 +946,17 @@ private fun UpdateCard() {
                 fontWeight = FontWeight.Medium)
 
             // ③ 更新日志（点击版本号展开）
-            if (releaseNotes.isNotEmpty()) {
+            val notes = latestRelease?.takeIf { entry ->
+                entry.body.isNotBlank() && releaseNotes.none { it.version == entry.tagName }
+            }?.let { listOf(UserReleaseNote(it.tagName, it.publishedAt, emptyList(), it.body)) + releaseNotes } ?: releaseNotes
+            if (notes.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
                 HorizontalDivider(color = AppColors.Border)
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("更新日志", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                         color = AppColors.TextPrimary)
-                    if (releaseNotes.size > RECENT_RELEASE_COUNT) {
+                    if (notes.size > RECENT_RELEASE_COUNT) {
                         Text(
                             if (showAllReleases) "收起" else "展开全部",
                             modifier = Modifier.clip(RoundedCornerShape(8.dp))
@@ -864,7 +971,7 @@ private fun UpdateCard() {
                 Spacer(Modifier.height(2.dp))
                 // 默认只列最近几个版本。全部铺开会把卡片拉得很长，
                 // 「检查更新」按钮被顶到屏幕外，想更新的人还得先划过一堆旧日志。
-                val shown = if (showAllReleases) releaseNotes else releaseNotes.take(RECENT_RELEASE_COUNT)
+                val shown = if (showAllReleases) notes else notes.take(RECENT_RELEASE_COUNT)
                 shown.forEach { r ->
                     ReleaseRow(
                         release = r,
@@ -911,7 +1018,7 @@ private fun UpdateCard() {
 @Composable
 private fun DownloadSection(
     context: android.content.Context,
-    release: GithubRelease?,
+    release: GitLabRelease?,
     state: ApkDownloadState
 ) {
     var installError by remember { mutableStateOf<String?>(null) }
@@ -921,13 +1028,13 @@ private fun DownloadSection(
 
     val startDownload: () -> Unit = {
         installError = null
-        if (downloadUrl != null && asset != null) {
+        if (downloadUrl != null) {
             ApkUpdater.start(
                 context = context,
                 url = downloadUrl,
                 fileName = asset.name,
                 expectedSize = asset.sizeBytes,
-                releaseTag = release.tagName
+                expectedSha256 = asset.sha256
             )
         }
     }
@@ -1067,17 +1174,14 @@ private fun ReleaseRow(
                 }
             }
             Icon(
-                if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                if (expanded) Lucide.ChevronUp else Lucide.ChevronDown,
                 contentDescription = if (expanded) "收起" else "展开",
-                tint = AppColors.TextSecondary
+                tint = AppColors.TextSecondary,
+                modifier = Modifier.size(20.dp)
             )
         }
         if (expanded) {
-            Text(
-                release.text,
-                fontSize = 12.sp, lineHeight = 20.sp, color = AppColors.TextSecondary,
-                modifier = Modifier.padding(bottom = 6.dp)
-            )
+            ReleaseMarkdown(release.markdown)
             Text(
                 release.date,
                 fontSize = 11.sp, color = AppColors.TextSecondary.copy(alpha = 0.7f),

@@ -10,9 +10,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.X
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,7 +61,7 @@ fun LogViewerDialog(onDismiss: () -> Unit) {
                     Text("运行日志 (${logs.size})", fontWeight = FontWeight.Bold, fontSize = 16.sp,
                         color = AppColors.TextPrimary)
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, "关闭", tint = AppColors.TextSecondary)
+                        Icon(Lucide.X, "关闭", tint = AppColors.TextSecondary, modifier = Modifier.size(20.dp))
                     }
                 }
                 HorizontalDivider()
