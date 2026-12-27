@@ -51,19 +51,23 @@ object NetworkModule {
     private val appLogInterceptor = Interceptor { chain ->
         val req = chain.request()
         val start = System.currentTimeMillis()
-        val reqBody = runCatching {
+        val debugBodies = BuildConfig.DEBUG
+        val reqBody = if (debugBodies) runCatching {
             val buffer = okio.Buffer()
             req.body?.writeTo(buffer)
             buffer.readUtf8()
-        }.getOrDefault("")
+        }.getOrDefault("") else ""
         try {
             val resp = chain.proceed(req)
             val took = System.currentTimeMillis() - start
-            val respBody = runCatching { resp.peekBody(4096).string() }.getOrDefault("")
+            // Release 只记录请求元数据，绝不读取或写入请求/响应正文。
+            val respBody = if (debugBodies) {
+                runCatching { resp.peekBody(4096).string() }.getOrDefault("")
+            } else ""
             AppLogger.i(
                 "HTTP ${resp.code} ${req.method} ${req.url.encodedPath} (${took}ms) project=${req.header("Config-Project") ?: "-"}" +
-                    (if (reqBody.isNotEmpty()) "\n  req: ${reqBody.take(300)}" else "") +
-                    (if (respBody.isNotEmpty()) "\n  resp: ${respBody.take(400)}" else "")
+                    (if (reqBody.isNotEmpty()) "\n  req: ${AppLogger.maskSensitive(reqBody).take(300)}" else "") +
+                    (if (respBody.isNotEmpty()) "\n  resp: ${AppLogger.maskSensitive(respBody).take(400)}" else "")
             )
             resp
         } catch (e: Exception) {

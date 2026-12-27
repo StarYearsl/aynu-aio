@@ -155,4 +155,37 @@ class AppLoggerMaskingTest {
         assertFalse(line.contains("secret_part"))
         assertFalse(line.contains("rsa_tail_999"))
     }
+
+    @Test
+    fun `truncated json sensitive value without closing quote is fully masked`() {
+        val line = masked("resp: {\"cookie\":\"session=abc def&token=secret_tail_123")
+        assertTrue(line.contains("cookie=***"))
+        assertFalse(line.contains("session=abc"))
+        assertFalse(line.contains("abc def"))
+        assertFalse(line.contains("secret_tail_123"))
+    }
+
+    @Test
+    fun `pwd passwd and cookie form fields and values with spaces are masked`() {
+        val line = masked("pwd=first_secret&passwd=second_secret&cookie=third_secret")
+        assertTrue(line.contains("pwd=***"))
+        assertTrue(line.contains("passwd=***"))
+        assertTrue(line.contains("cookie=***"))
+        assertFalse(line.contains("first_secret"))
+        assertFalse(line.contains("second_secret"))
+        assertFalse(line.contains("third_secret"))
+
+        val spaced = masked("token=abc def secret_suffix")
+        assertTrue(spaced.contains("token=***"))
+        assertFalse(spaced.contains("abc def"))
+        assertFalse(spaced.contains("secret_suffix"))
+    }
+
+    @Test
+    fun `truncated json long orderInfo with ampersand does not leak suffix`() {
+        val line = masked("resp: {\"orderInfo\":\"app_id=2021&biz_content=secret_biz&sign=rsa_sig_999")
+        assertTrue(line.contains("orderInfo=***"))
+        assertFalse(line.contains("secret_biz"))
+        assertFalse(line.contains("rsa_sig_999"))
+    }
 }

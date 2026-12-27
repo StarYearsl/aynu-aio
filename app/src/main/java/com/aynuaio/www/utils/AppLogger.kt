@@ -48,7 +48,7 @@ object AppLogger {
     }
 
     private fun write(level: String, msg: String) {
-        val line = "${LocalDateTime.now().format(timeFmt)} [$level] ${mask(msg)}"
+        val line = "${LocalDateTime.now().format(timeFmt)} [$level] ${maskSensitive(msg)}"
         synchronized(memoryLogs) {
             memoryLogs.addLast(line)
             while (memoryLogs.size > MAX_MEMORY_LOGS) memoryLogs.removeFirst()
@@ -72,8 +72,8 @@ object AppLogger {
         }
     }
 
-    /** 敏感信息脱敏，兼容 form（k=v&）与 JSON（"k":"v"）两种格式 */
-    private fun mask(s: String): String {
+    /** 敏感信息脱敏，兼容 form（k=v&）与 JSON（"k":"v"）两种格式，包括被截断的 JSON 字符串 */
+    internal fun maskSensitive(s: String): String {
         var r = s
         // 手机号：保留前 3 后 4
         //
@@ -97,16 +97,18 @@ object AppLogger {
         // `useCode`（使用码）单独列出：它是能在物理键盘上开阀的凭证，属于该保护的。
         // `userId` / `accountId` 是账号标识，登录响应体会原样进日志，必须遮。
         val sensitiveKeys =
-            "password|loginCode|secret|telPhone|telephone|mobile|smsCode|captcha|token|useCode|userId|accountId" +
-                "|idCardNumber|idCard|studentId|userName|realName|studentName|(?<![A-Za-z])name" +
-                "|signature|(?<![A-Za-z])sign|authorization|orderInfo|payInfo|(?<![A-Za-z])code"
+            "password|passwd|pwd|loginCode|secret|secretKey|apiKey|telPhone|telephone|mobile|smsCode|captcha" +
+                "|accessToken|refreshToken|sessionId|sessionid|token|jwt|useCode|userId|accountId" +
+                "|cookie|setCookie|set-cookie|idCardNumber|idCard|studentId|userName|realName|studentName" +
+                "|(?<![A-Za-z])name|signature|(?<![A-Za-z])sign|authorization|orderInfo|payInfo|(?<![A-Za-z])code"
         r = r.replace(Regex("(?i)Bearer\\s+[^\\s\"',}]+")) { "Bearer ***" }
-        // JSON 引号包裹值可能内含转义引号 \" 或 & / = / 空格（如 orderInfo），需整段脱敏避免后半段泄露
-        r = r.replace(Regex("(?i)($sensitiveKeys)\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")) { m ->
+        // JSON 引号包裹值可能内含转义引号 \" 或 & / = / 空格（如 orderInfo），需整段脱敏；
+        // 末尾引号可选，这样响应体在敏感值中间被截断时也能一直遮到日志片段末尾。
+        r = r.replace(Regex("(?i)($sensitiveKeys)\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"?")) { m ->
             "${m.groupValues[1]}=***"
         }
-        // 避免覆盖已脱敏的 "Authorization: Bearer ***" 前缀
-        r = r.replace(Regex("(?i)($sensitiveKeys)[\"']?\\s*[:=]\\s*[\"']?(?!Bearer\\s+\\*\\*\\*)([^\"'&\\s,}]+)")) { m ->
+        // 避免覆盖已脱敏的 "Authorization: Bearer ***" 前缀；未加引号的 form/残缺值遮到换行或分隔符。
+        r = r.replace(Regex("(?i)($sensitiveKeys)[\"']?\\s*[:=](?![ \\t]*Bearer\\s+\\*\\*\\*)\\s*[\"']?([^&,\\}\\r\\n]+)")) { m ->
             "${m.groupValues[1]}=***"
         }
         return r

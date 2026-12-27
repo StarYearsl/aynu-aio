@@ -26,6 +26,7 @@ import com.aynuaio.www.model.BillItem
 import com.aynuaio.www.model.UnpaidBill
 import com.aynuaio.www.model.UseCodeData
 import com.aynuaio.www.model.WalletData
+import com.aynuaio.www.utils.AppLogger
 import com.aynuaio.www.utils.PrefsHelper
 import com.aynuaio.www.utils.UserFeedback
 import kotlinx.coroutines.CancellationException
@@ -157,6 +158,7 @@ class MainViewModel : ViewModel() {
         deductingConsumeDate = null
         unpaidSeq++
         PrefsHelper.clear(clearUjing = clearUjing)
+        AppLogger.clear()
     }
 
     // ── 挤号 ──
@@ -201,6 +203,7 @@ class MainViewModel : ViewModel() {
         unpaidSeq++
         sessionJob.cancel()
         sessionJob = SupervisorJob(viewModelScope.coroutineContext[Job])
+        AppLogger.clear()
     }
 
     private fun checkKick(msg: String?) {

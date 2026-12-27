@@ -38,6 +38,7 @@ import java.io.File
 fun LogViewerDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     var logs by remember { mutableStateOf(AppLogger.getLogs()) }
+    var showExportConfirm by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -141,7 +142,7 @@ fun LogViewerDialog(onDismiss: () -> Unit) {
                         shape = RoundedCornerShape(12.dp)
                     ) { Text("清空") }
                     Button(
-                        onClick = { exportLogs(context) },
+                        onClick = { showExportConfirm = true },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent)
@@ -149,6 +150,22 @@ fun LogViewerDialog(onDismiss: () -> Unit) {
                 }
             }
         }
+    }
+    if (showExportConfirm) {
+        ScreenCenteredAlertDialog(
+            onDismissRequest = { showExportConfirm = false },
+            title = { Text("导出日志？") },
+            text = { Text("日志可能包含个人数据（即使已脱敏），请确认仅分享给可信对象。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showExportConfirm = false
+                    exportLogs(context)
+                }) { Text("继续导出") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExportConfirm = false }) { Text("取消") }
+            }
+        )
     }
 }
 
@@ -175,7 +192,8 @@ fun exportLogs(context: Context) {
         val exportDir = File(context.cacheDir, "logs").apply { mkdirs() }
         exportDir.listFiles()?.forEach { old -> runCatching { old.delete() } }
         val tmp = File(exportDir, "aynu_aio_log_${System.currentTimeMillis()}.txt")
-        tmp.writeText(lines.joinToString("\n"))
+        // 导出前再脱敏一次，避免旧版本日志文件中残留未脱敏内容。
+        tmp.writeText(lines.joinToString("\n") { AppLogger.maskSensitive(it) })
         shareFile(context, tmp)
     } catch (e: Exception) {
         AppLogger.e("导出日志失败", e)

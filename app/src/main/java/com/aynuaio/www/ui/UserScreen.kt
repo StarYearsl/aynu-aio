@@ -146,6 +146,9 @@ fun UserScreen(
 
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showLogViewer by remember { mutableStateOf(false) }
+    LaunchedEffect(isLoggedIn) {
+        if (!isLoggedIn) showLogViewer = false
+    }
     val migrateLegacyLayout = remember {
         PrefsHelper.userProfileCardOrder.isBlank() &&
             PrefsHelper.userSettingsCardOrder.isBlank() &&
@@ -224,7 +227,7 @@ fun UserScreen(
             },
             onMoveIntoFeatures = { saveLayout(UserCardLayoutPolicy.moveToFeatures(it, pages)) },
             onMoveOutOfFeatures = { saveLayout(UserCardLayoutPolicy.moveToSettings(it, pages)) },
-            onShowLog = { showLogViewer = true },
+            onShowLog = { if (isLoggedIn) showLogViewer = true },
             onBack = { showSettings = false },
             onLogout = onLogout,
             isActive = isActive
@@ -535,7 +538,7 @@ private fun UserCardContent(
         UserCardType.UJING_ACCOUNT -> UjingAccountCard(phone, viewModel, laundryViewModel)
         UserCardType.ELECTRICITY -> viewModel?.let { ElectricityToggleCard(it.electricity) }
         UserCardType.ACADEMIC -> viewModel?.let { AcademicCard(it.electricity) }
-        UserCardType.LOG -> LogCard(onShowLog)
+        UserCardType.LOG -> LogCard(isLoggedIn = isLoggedIn, onOpen = onShowLog)
         UserCardType.UPDATE -> UpdateCard()
         UserCardType.FEATURE_MANAGEMENT -> Unit
     }
@@ -847,7 +850,7 @@ internal fun CollapsibleHeader(
 }
 
 @Composable
-private fun LogCard(onOpen: () -> Unit) {
+private fun LogCard(isLoggedIn: Boolean, onOpen: () -> Unit) {
     BaseCard {
         Row(Modifier.fillMaxWidth().padding(20.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -856,10 +859,13 @@ private fun LogCard(onOpen: () -> Unit) {
                 Text("运行日志", fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
                     color = AppColors.TextPrimary)
                 Spacer(Modifier.height(4.dp))
-                Text("查看/导出运行日志，便于排查问题",
-                    color = AppColors.TextSecondary, fontSize = 12.sp)
+                Text(
+                    if (isLoggedIn) "查看/导出运行日志，便于排查问题" else "登录后可查看/导出运行日志",
+                    color = AppColors.TextSecondary, fontSize = 12.sp
+                )
             }
             Button(onClick = onOpen,
+                enabled = isLoggedIn,
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent)) {
                 Text("查看")

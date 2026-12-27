@@ -71,8 +71,6 @@ object UjingApi {
         "mobile", "captcha", "token", "signature", "sig", "sign",
         "sessionid", "authorization", "orderinfo", "payinfo"
     )
-    private val REDACTED_BODY_PATHS = setOf("/api/v1/payment/arguments", "/api/v1/login")
-
     internal fun formatSafeQuery(query: Map<String, String>?): String {
         if (query.isNullOrEmpty()) return ""
         val joined = query.entries.joinToString("&") { (k, v) ->
@@ -80,9 +78,6 @@ object UjingApi {
         }
         return " ?$joined"
     }
-
-    private fun safeErrorBodySnippet(path: String, text: String): String =
-        if (path in REDACTED_BODY_PATHS) "(redacted)" else text.take(400)
 
     private suspend fun request(
         method: String,
@@ -131,11 +126,11 @@ object UjingApi {
                     val msg = json?.optStringOrNull("message")
                         ?: json?.optStringOrNull("msg")
                         ?: "U净登录已过期，请重新登录"
-                    AppLogger.w("UJING ERR HTTP 401 $method $path body=${safeErrorBodySnippet(path, text)}")
+                    AppLogger.w("UJING ERR HTTP 401 $method $path")
                     throw UjingApiException(401, msg)
                 }
                 if (json == null) {
-                    AppLogger.w("UJING ERR HTTP ${resp.code} $method $path${formatSafeQuery(query)} body=${safeErrorBodySnippet(path, text)}")
+                    AppLogger.w("UJING ERR HTTP ${resp.code} $method $path${formatSafeQuery(query)}")
                     throw UjingApiException(resp.code, "U净服务返回了无法解析的响应 (HTTP ${resp.code})")
                 }
                 val code = json.optIntOrNull("code") ?: if (resp.code in 200..299) -1 else resp.code
@@ -145,7 +140,7 @@ object UjingApi {
                         ?: json.optStringOrNull("error")
                         ?: json.optStringOrNull("reason")
                         ?: "U净接口错误 (HTTP ${resp.code}, code=$code)"
-                    AppLogger.w("UJING ERR HTTP ${resp.code} $method $path${formatSafeQuery(query)} body=${safeErrorBodySnippet(path, text)}")
+                    AppLogger.w("UJING ERR HTTP ${resp.code} $method $path${formatSafeQuery(query)}")
                     throw UjingApiException(if (resp.code !in 200..299) resp.code else code, msg)
                 }
                 json
