@@ -23,6 +23,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.aynuaio.www.utils.PrefsHelper
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -100,6 +101,9 @@ class PddIdentityWebView(
     private val bridgeToken: String = run {
         val bytes = ByteArray(24).also { SecureRandom().nextBytes(it) }
         Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+    private val bundleCacheKey: ByteArray? by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        if (PrefsHelper.isInitialized) runCatching { PrefsHelper.bundleCacheHmacKey() }.getOrNull() else null
     }
 
     private val compatibilityScript: String
@@ -904,23 +908,32 @@ class PddIdentityWebView(
 
     private fun readDiskBundle(cacheKey: String, ext: String): ByteArray? {
         val file = bundleCacheFile(cacheKey, ext) ?: return null
-        if (!file.isFile || file.length() <= 0 || file.length() > 6L * 1024 * 1024) return null
-        return try {
+        if (!file.isFile || file.length() <= 32 || file.length() > (6L * 1024 * 1024) + 32) return null
+        val key = bundleCacheKey ?: return null
+        val sealed = try {
             file.readBytes()
         } catch (_: Exception) {
             null
+        } ?: return null
+        val bytes = PddBundleCacheIntegrity.open(key, cacheKey, sealed, 6 * 1024 * 1024)
+        if (bytes == null) {
+            runCatching { file.delete() }
+            return null
         }
+        return bytes
     }
 
     private fun writeDiskBundle(cacheKey: String, ext: String, bytes: ByteArray) {
         val file = bundleCacheFile(cacheKey, ext) ?: return
-        if (bytes.isEmpty()) return
+        if (bytes.isEmpty() || bytes.size > 6 * 1024 * 1024) return
+        val key = bundleCacheKey ?: return
         try {
+            val sealed = PddBundleCacheIntegrity.seal(key, cacheKey, bytes)
             val dir = file.parentFile
             val existing = dir?.listFiles()
             if (existing != null && existing.size >= 64) existing.forEach { it.delete() }
             val tmp = java.io.File(dir, file.name + ".tmp")
-            tmp.writeBytes(bytes)
+            tmp.writeBytes(sealed)
             if (!tmp.renameTo(file)) tmp.delete()
         } catch (_: Exception) {
         }

@@ -108,6 +108,11 @@ object ApkUpdater {
         expectedSha256: String? = null
     ) {
         if (isDownloading) return
+        val normalizedSha = UpdateIntegrityPolicy.normalizeSha256(expectedSha256)
+        UpdateIntegrityPolicy.validationError(url, expectedSize, normalizedSha)?.let { message ->
+            state = ApkDownloadState.Failed(message)
+            return
+        }
         val app = context.applicationContext
 
         job?.cancel()
@@ -116,7 +121,7 @@ object ApkUpdater {
 
         job = scope.launch {
             try {
-                val file = download(app, url, fileName, expectedSize, expectedSha256) { done, total, pct ->
+                val file = download(app, url, fileName, expectedSize, normalizedSha!!) { done, total, pct ->
                     withContext(Dispatchers.Main.immediate) {
                         if (myAttempt == attempt.get()) {
                             state = ApkDownloadState.Running(done, total, pct)
@@ -156,9 +161,10 @@ object ApkUpdater {
         url: String,
         fileName: String,
         expectedSize: Long,
-        expectedSha256: String?,
+        expectedSha256: String,
         onProgress: suspend (Long, Long, Int) -> Unit
     ): File {
+        UpdateIntegrityPolicy.validationError(url, expectedSize, expectedSha256)?.let { error(it) }
         // ⚠️ `fileName` 是 GitLab Release 附件名，属于**远端可控输入**，
         // 不能直接拿去拼路径。`File(...).name` 会剥掉目录部分；
         // 再显式拒绝反斜杠——Android 上它不是分隔符，`File().name` 不会处理，
@@ -171,12 +177,8 @@ object ApkUpdater {
         val target = File(dir, safeName)
         val temp = File(dir, "$safeName.part")
 
-        // 用户重复点下载时，完整的同版本包可以直接复用；摘要存在时一并校验，
-        // 避免同长度但内容已损坏的缓存被误判为可安装。
-        if ((expectedSize > 0 || expectedSha256 != null) && target.exists() && target.length() > 0 &&
-            (expectedSize <= 0 || target.length() == expectedSize) &&
-            (expectedSha256 == null || sha256(target) == expectedSha256)
-        ) {
+        // 用户重复点下载时，完整的同版本包可以直接复用；缓存命中时始终重新校验长度和摘要。
+        if (target.exists() && target.length() == expectedSize && sha256(target) == expectedSha256) {
             return target
         }
         if (target.exists()) target.delete()
@@ -192,6 +194,7 @@ object ApkUpdater {
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
                 val body = resp.body ?: error("服务器响应为空")
                 val contentLength = body.contentLength()
+                if (contentLength > expectedSize) error("更新包大小超过声明上限，已阻止下载")
 
                 temp.outputStream().use { out ->
                     body.byteStream().use { input ->
@@ -203,6 +206,7 @@ object ApkUpdater {
                             coroutineContext.ensureActive()
                             val n = input.read(buf)
                             if (n < 0) break
+                            if (done + n > expectedSize) error("更新包大小超过声明上限，已阻止下载")
                             out.write(buf, 0, n)
                             done += n
                             val pct = if (contentLength > 0) ((done * 100) / contentLength).toInt().coerceIn(0, 100) else -1
@@ -235,11 +239,11 @@ object ApkUpdater {
             temp.delete()
             error("更新包下载不完整（$actual/$declaredLength 字节），请重新下载")
         }
-        if (expectedSize > 0 && actual != expectedSize) {
+        if (actual != expectedSize) {
             temp.delete()
             error("更新包下载不完整（$actual/$expectedSize 字节），请重新下载")
         }
-        if (expectedSha256 != null && sha256(temp) != expectedSha256) {
+        if (sha256(temp) != expectedSha256) {
             temp.delete()
             error("更新包 SHA-256 校验失败，已阻止安装")
         }

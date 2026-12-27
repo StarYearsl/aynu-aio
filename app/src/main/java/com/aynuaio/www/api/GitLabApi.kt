@@ -1,6 +1,7 @@
 package com.aynuaio.www.api
 
 import com.aynuaio.www.utils.AppLogger
+import com.aynuaio.www.utils.UpdateIntegrityPolicy
 import com.google.gson.JsonParser
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
@@ -64,16 +65,19 @@ object GitLabApi {
         val files = o.getAsJsonObject("assets")?.getAsJsonArray("links")?.mapNotNull { el ->
             val link = el.asJsonObject
             val url = listOf("direct_asset_url", "url").firstNotNullOfOrNull {
-                link.field(it).toHttpUrlOrNull()?.takeIf { u -> u.isHttps && u.username.isEmpty() && u.password.isEmpty() }
+                val parsed = link.field(it).toHttpUrlOrNull() ?: return@firstNotNullOfOrNull null
+                parsed.takeIf { u -> UpdateIntegrityPolicy.isTrustedUrl(u.toString()) }
             } ?: return@mapNotNull null
             val name = listOf(link.field("name"), url.pathSegments.last(),
                 link.field("url").toHttpUrlOrNull()?.pathSegments?.last().orEmpty())
                 .firstOrNull { it.endsWith(".apk", true) && '/' !in it && '\\' !in it }
                 ?: return@mapNotNull null
             if (Regex("(?i)(x86|armeabi|debug)").containsMatchIn(name)) return@mapNotNull null
-            val digest = link.field("digest").removePrefix("sha256:").lowercase()
-                .takeIf { it.matches(Regex("[a-f0-9]{64}")) }
-            GitLabAsset(name, url.toString(), link.field("size").toLongOrNull() ?: 0L, digest)
+            val digest = UpdateIntegrityPolicy.normalizeSha256(link.field("digest"))
+                ?: return@mapNotNull null
+            val size = link.field("size").toLongOrNull() ?: return@mapNotNull null
+            if (!UpdateIntegrityPolicy.isValidSize(size)) return@mapNotNull null
+            GitLabAsset(name, url.toString(), size, digest)
         }.orEmpty()
         val apk = files.firstOrNull { it.name.contains("arm64", true) } ?: files.firstOrNull()
         return GitLabRelease(tag, o.field("description"), o.field("released_at").take(10), apk)

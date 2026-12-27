@@ -10,6 +10,7 @@ import com.aynuaio.www.data.UseCodeQuota
 import com.aynuaio.www.data.PowerSnapshot
 import com.aynuaio.www.model.BillItem
 import org.json.JSONObject
+import java.security.SecureRandom
 
 object PrefsHelper {
     /** 加密存储的文件名 */
@@ -19,6 +20,7 @@ object PrefsHelper {
     /** 主题、卡片布局等非敏感界面偏好，始终放在独立明文文件。 */
     private const val FILE_UI_PREFS = "linyu_prefs_ui"
     private const val SAVED_PASSWORD_LOGIN = "savedPasswordLogin"
+    private const val BUNDLE_CACHE_HMAC_KEY = "pddBundleCacheHmacKey"
 
     private val SENSITIVE_KEYS = setOf(
         "loginCode", "userId", "accountId", "projectId", "telephone", "userName",
@@ -37,6 +39,7 @@ object PrefsHelper {
         private set
 
     private val gson = Gson()
+    private val secureRandom = SecureRandom()
 
     /** 是否已经 init 过。 */
     val isInitialized: Boolean get() = ::prefs.isInitialized
@@ -365,5 +368,27 @@ object PrefsHelper {
     fun saveUseCodeQuota(owner: String, quota: UseCodeQuota) {
         if (owner.isEmpty() || usingPlaintextFallback) return
         prefs.edit().putString("useCodeQuota_$owner", gson.toJson(quota)).apply()
+    }
+
+    /**
+     * 远程 JS 磁盘缓存的完整性密钥。只保存在加密偏好中；加密不可用时返回 null，
+     * 调用方应禁用磁盘缓存而不是退回到可被本地篡改的缓存文件。
+     */
+    @Synchronized
+    fun bundleCacheHmacKey(): ByteArray? {
+        val secure = encryptedPrefs ?: return null
+        return try {
+            val stored = secure.getString(BUNDLE_CACHE_HMAC_KEY, null)
+            if (!stored.isNullOrBlank()) {
+                android.util.Base64.decode(stored, android.util.Base64.NO_WRAP)
+            } else {
+                val raw = ByteArray(32).also(secureRandom::nextBytes)
+                val encoded = android.util.Base64.encodeToString(raw, android.util.Base64.NO_WRAP)
+                if (!secure.edit().putString(BUNDLE_CACHE_HMAC_KEY, encoded).commit()) return null
+                raw
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 }
