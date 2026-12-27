@@ -285,3 +285,31 @@ BUILD SUCCESSFUL
 - 待真机验证：拼多多出码卡片应只显示官方条码（无截断手机号/刷新/提示/标题/退出等残字），高度随官方条码实时测量且无裁切；点「放大」全屏应显示完整官方身份码页（官方标题/刷新/提示可用），返回仍是同一卡片；若官方 DOM 改版则出现「条码适配失败…全屏查看官方页面」且「全屏查看」可用。
 - 待真机验证：在拼多多 READY 与淘宝之间多次切换，不出现 WebView 重建/重新加载闪烁；切回时有效码直接展示、过期后隐藏并刷新一次、会话失效能退出到扫码登录且不自动弹二维码/全屏；后台停留不轮询；退出/重登后旧页面和提示清理；验证页切到淘宝再切回仍保留并在全屏继续；截图前台可用。
 - 限制：路线 B 依赖 `pdd-layout` 投影后的官方条码节点与 `MutationObserver`；官方页面结构变化时可能 fail-closed 到全屏官方页（不裁切、不伪造）。隔离隐藏通过 DOM 属性/CSS 完成，无法在无真机环境验证 WebView 合成层/字体渲染边界；编写合成 DOM 测试覆盖了 DOM 残字与恢复逻辑，但仍需真机截图复验。切回校验依赖官方页面当前展示的 DOM（不读取凭据或私有接口），若官方页面自身在暂停期间未更新过期状态，仍以切回时官方 DOM 为准。
+
+## 12. 第 6 版 r6（v26.12.33）：修复全屏返回卡片闪刷新
+
+### 12.1 真机反馈与根因
+
+- 反馈：拼多多取件码卡片点「放大」进入全屏后点「返回」，卡片像重新刷新一样闪动（显示「正在整理官方条码…」并短暂闪出整页内容）。
+- 根因：
+  1. 进入全屏时 `setCompactCardMode(false)` 回调把 `compactHeight` 重置为 0；返回卡片时 `displayInlineWeb` 因高度为 0 变为 false，触发「正在整理官方条码…」加载态并让内嵌 WebView 高度先塌到 0 再恢复。
+  2. `AynuPddCard.apply(true)` 每次都先 `restore()` 再重新隔离，而 1.2s 的可见性轮询和返回全屏都会调用它；在 WebView 刚移回卡片、尺寸尚未稳定时若测量失败，会短暂取消隔离并露出完整官方页。
+  3. 返回卡片后要等 `evaluateJavascript` 异步回调才重新隔离，期间内嵌 WebView 已经可见，会闪出整页内容。
+- 说明：WebView 本身始终是同一个实例、同一份文档，没有 `reload`；用户看到的“刷新”是高度归零/重新隔离闪烁，不是重新请求官方接口。
+
+### 12.2 修复
+
+- `PddPresentationPolicy.compactHeightAfterMetric(previous, isolated, measured)`：只有成功隔离且高度 > 0 时才更新卡片高度；进入全屏/瞬时失败保留上次已测高度，返回卡片不再归零或重播加载态。
+- `pdd-card-isolation.js`：已隔离且当前条码未变化时 `apply(true)` 只重新测量、绝不 `restore()` 重建 DOM；瞬时不可测返回 `loading:true` 并保留隔离，过高内容仍 fail-closed。
+- `PickupIdentitySection.kt`：新增 `compactIsolated` 状态；内嵌 WebView 仅在卡片已完成隔离时可见（`web.alpha`），全屏返回时先以缓存高度的白底框占位，等隔离回调完成后再显示，整页内容不再闪入卡片。
+- 官方码实际失效（`EXPIRED` / 切回校验失败）时的隐藏并刷新一次逻辑保持不变；不会缓存过期码，也不会阻止官方页自身按有效期更新条码。
+
+### 12.3 验证与 v26.12.33 交付物
+
+- JVM 单测：`203 tests, 0 failures, 0 errors`（新增 `compactHeightIsCachedAcrossFullscreenAndTransientFailures`）。
+- `node --check` 全部 7 个 `assets/pickup/*.js` 通过；合成 DOM 回归 `tools/pdd-card-isolation.test.mjs`（linkedom 0.18.12 临时安装运行）通过，新增重复 `apply(true)` 幂等与瞬时 0 尺寸不拆除隔离且不露整页文字的断言。
+- `:app:testDebugUnitTest :app:assembleRelease` 成功。
+- **发布 APK**：`app/build/outputs/aynu-aio-v26.12.33-arm64-v8a.apk`
+  - 大小 `2,234,816` 字节；SHA-256 `0f24a2e597503e3160cc62f9ea6e03d112a525243e8deac112e6fa80882eab3c`
+  - 包名 `com.aynuaio.www`、`versionCode=261233`、`versionName=26.12.33`、仅 `arm64-v8a`；v2 签名验证通过，证书 SHA-256 与旧版本一致，可覆盖安装。
+- 待真机验证：拼多多 READY 卡片点「放大」→「返回」应立即显示原条码卡片，无「正在整理官方条码」、无整页闪现、无重新加载；来回多次切换后条码保持不变直到官方自身到期更新；切平台/切 tab 与失效刷新行为不回退。

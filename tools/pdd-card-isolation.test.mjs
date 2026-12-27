@@ -80,6 +80,11 @@ const r = f.window.AynuPddCard.apply(true);
 assert.equal(r.ok, true, 'isolation succeeds');
 assert.equal(r.height, 120, 'returns measured live height, not fixed crop');
 assert.ok(f.document.documentElement.classList.contains('aynu-card-isolated'));
+const firstKeep = f.document.querySelector('.hc-pdd-barcode');
+const repeated = f.window.AynuPddCard.apply(true);
+assert.equal(repeated.ok, true, 'repeated apply is idempotent');
+assert.equal(repeated.height, 120, 'repeated apply keeps the measured height');
+assert.equal(f.document.querySelector('.hc-pdd-barcode'), firstKeep, 'same barcode element stays isolated');
 const shell = f.document.getElementById('hc-pdd-shell');
 for (const sel of ['.hc-pdd-heading', '.hc-pdd-phone', '.hc-pdd-tips', '#hc-logout', '#__next', 'section:nth-of-type(2)']) {
   const el = f.document.querySelector(sel);
@@ -89,6 +94,24 @@ assert.ok(f.document.querySelector('section:nth-of-type(2)').contains(f.document
 assert.equal(f.document.querySelector('.hc-pdd-barcode').hasAttribute('data-aynu-card-keep'), true);
 assert.equal(visibleText(shell).trim(), '', 'no residual phone/refresh/tips/parcel/logout text visible in shell');
 assert.equal(f.document.querySelectorAll('[data-aynu-card-path]').length > 0, true);
+
+// 1b. A transiently unmeasurable viewport (e.g. during fullscreen return) must not tear
+// down isolation and flash the full official page; it reports loading and retries later.
+const originalMeasure = firstKeep.getBoundingClientRect;
+firstKeep.getBoundingClientRect = () => ({ width: 0, height: 0, top: 0, left: 0, bottom: 0, right: 0 });
+Object.defineProperty(f.document.documentElement, 'scrollHeight', { value: 0, configurable: true });
+const transient = f.window.AynuPddCard.apply(true);
+assert.equal(transient.ok, false);
+assert.equal(transient.loading, true, 'transient zero size reports loading, not a hard failure');
+assert.ok(f.document.documentElement.classList.contains('aynu-card-isolated'), 'isolation survives transient zero size');
+assert.equal(firstKeep.hasAttribute('data-aynu-card-keep'), true, 'barcode stays kept while remeasuring');
+assert.equal(f.document.querySelector('.hc-pdd-heading').hasAttribute('data-aynu-card-hide'), true, 'hidden chrome stays hidden');
+assert.equal(visibleText(shell).trim(), '', 'no full page text flashes while remeasuring');
+firstKeep.getBoundingClientRect = originalMeasure;
+Object.defineProperty(f.document.documentElement, 'scrollHeight', { value: 120, configurable: true });
+const recovered = f.window.AynuPddCard.apply(true);
+assert.equal(recovered.ok, true);
+assert.equal(recovered.height, 120);
 
 // 2. Official refresh DOM replacement: new phone/tips must be isolated again.
 f.document.getElementById('hc-pdd-identity').innerHTML =

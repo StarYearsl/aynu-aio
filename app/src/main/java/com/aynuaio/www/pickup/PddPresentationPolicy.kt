@@ -33,6 +33,14 @@ object PddPresentationPolicy {
     fun compactCardMode(stage: PddStage, fullscreen: Boolean): Boolean =
         stage == PddStage.READY && !fullscreen
 
+    /**
+     * Keep the last successfully measured card height while entering fullscreen or during a
+     * transient re-isolation failure, so returning to the card never collapses to zero height
+     * or replays the "正在整理官方条码" loading state.
+     */
+    fun compactHeightAfterMetric(previous: Int, isolated: Boolean, measured: Int): Int =
+        if (isolated && measured > 0) measured else previous
+
     /** The shared 扫码登录 action always opens the full-screen official page directly. */
     fun loginActionOpensFullscreen(): Boolean = true
 

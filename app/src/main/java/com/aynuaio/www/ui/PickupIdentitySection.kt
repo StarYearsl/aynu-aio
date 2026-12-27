@@ -506,6 +506,7 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
     val webHolder = remember { arrayOfNulls<PddIdentityWebView>(1) }
     val inlineHolder = remember { arrayOfNulls<FrameLayout>(1) }
     val compactHeight = remember(controller.pddGeneration) { mutableIntStateOf(0) }
+    val compactIsolated = remember(controller.pddGeneration) { mutableStateOf(false) }
     val activity = remember(context) { context.findHostActivity() }
     val fullscreenHost = remember(activity) { activity?.let { PddFullscreenHost(it) } }
     val topBar = remember(activity) {
@@ -545,6 +546,9 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
 
     DisposableEffect(fullscreenHost) {
         onDispose { fullscreenHost?.destroy() }
+    }
+    LaunchedEffect(fullscreen) {
+        if (fullscreen) compactIsolated.value = false
     }
     if (fullscreen) {
         BackHandler { controller.collapsePddFullscreen() }
@@ -609,7 +613,12 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
 
                                 override fun onCompactMetrics(generation: Long, isolated: Boolean, heightDp: Int) {
                                     if (generation != controller.pddGeneration) return
-                                    compactHeight.intValue = if (isolated) heightDp else 0
+                                    compactIsolated.value = isolated
+                                    compactHeight.intValue = PddPresentationPolicy.compactHeightAfterMetric(
+                                        previous = compactHeight.intValue,
+                                        isolated = isolated,
+                                        measured = heightDp
+                                    )
                                 }
 
                                 override fun onExternalAppLink(generation: Long, link: String) {
@@ -677,6 +686,9 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                     } else {
                         host.hideTo(inline)
                     }
+                    // Returning from fullscreen: keep the WebView hidden until card isolation
+                    // has been re-applied so the full official page never flashes in the card.
+                    web.alpha = if (fullscreen || compactIsolated.value) 1f else 0f
                     web.setHiddenForRecovery(!fullscreen && !(displayInlineWeb && active))
                     if ((fullscreen || showInlineWeb) && !initialStarted[0]) {
                         initialStarted[0] = true

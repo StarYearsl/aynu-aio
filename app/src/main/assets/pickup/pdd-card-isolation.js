@@ -6,6 +6,8 @@
  * tokens or network data; never draws/redraws a code; never logs, stores or exports.
  * apply(boolean) toggles isolation; with true it returns {ok, height, width} where height
  * is the live measured content height (no fixed crop). with false it restores everything.
+ * While already isolated with the same current barcode, apply(true) only re-measures so
+ * polling never tears the isolation down and back up.
  */
 ;(function () {
  'use strict';
@@ -122,16 +124,39 @@
   } catch (e) {}
  }
 
+ function measure(barcode) {
+  var rect = barcode.getBoundingClientRect();
+  var height = Math.ceil(document.documentElement.scrollHeight || document.body.scrollHeight || 0);
+  var width = Math.round(rect.width || 0);
+  if (height > 360) return { ok: false, height: 0, loading: false, tooTall: true };
+  if (rect.height < 20 || rect.width < 40 || height < 24) return { ok: false, height: 0, loading: true };
+  return { ok: true, height: height, width: width };
+ }
+
+ function currentIsolation() {
+  var html = document.documentElement;
+  if (!html || !html.classList.contains('aynu-card-isolated')) return false;
+  if (!keepEl || !keepEl.isConnected || !keepEl.hasAttribute('data-aynu-card-keep')) return false;
+  return findBarcode() === keepEl;
+ }
+
  function isolate() {
   ensureStyle();
-  restore();
   var html = document.documentElement;
   if (!html || !document.body) return { ok: false, height: 0, loading: true };
   var shell = document.getElementById('hc-pdd-shell');
   if (!shell || html.classList.contains('hc-pdd-source-mode')) {
+   restore();
    return { ok: false, height: 0, loading: false };
   }
   ensureObserver();
+  if (currentIsolation()) {
+   var kept = measure(keepEl);
+   if (!kept.tooTall) return kept;
+   restore();
+   return { ok: false, height: 0, loading: false };
+  }
+  restore();
   var barcode = findBarcode();
   if (!barcode) return { ok: false, height: 0, loading: true };
   if (!readyBarcode(barcode)) return { ok: false, height: 0, loading: true };
@@ -151,14 +176,10 @@
   keepEl = barcode;
   html.classList.add('aynu-card-isolated');
 
-  var rect = barcode.getBoundingClientRect();
-  var height = Math.ceil(document.documentElement.scrollHeight || document.body.scrollHeight || 0);
-  var width = Math.round(rect.width || 0);
-  if (rect.height < 20 || rect.width < 40 || height < 24 || height > 360) {
-   restore();
-   return { ok: false, height: 0, loading: false };
-  }
-  return { ok: true, height: height, width: width };
+  var measured = measure(barcode);
+  if (measured.ok || measured.loading) return measured;
+  restore();
+  return { ok: false, height: 0, loading: false };
  }
 
  function clear() {

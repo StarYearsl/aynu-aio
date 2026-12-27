@@ -63,4 +63,13 @@ class PddPresentationPolicyTest {
             assertFalse(PddPresentationPolicy.compactCardMode(stage, fullscreen = false))
         }
     }
+
+    @Test fun compactHeightIsCachedAcrossFullscreenAndTransientFailures() {
+        // Entering fullscreen reports isolated=false/0; the last good card height must survive.
+        assertTrue(PddPresentationPolicy.compactHeightAfterMetric(previous = 132, isolated = false, measured = 0) == 132)
+        // A successful measurement updates the card height.
+        assertTrue(PddPresentationPolicy.compactHeightAfterMetric(previous = 132, isolated = true, measured = 140) == 140)
+        // Invalid zero measurements never overwrite the cached height.
+        assertTrue(PddPresentationPolicy.compactHeightAfterMetric(previous = 140, isolated = true, measured = 0) == 140)
+    }
 }
