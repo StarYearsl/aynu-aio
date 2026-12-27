@@ -202,6 +202,7 @@ fun exportLogs(context: Context) {
 
 private fun shareFile(context: Context, file: File) {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    AppLogger.recordExportedUri(uri.toString())
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_STREAM, uri)

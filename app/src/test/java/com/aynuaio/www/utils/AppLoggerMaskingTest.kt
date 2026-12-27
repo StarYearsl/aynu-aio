@@ -1,8 +1,11 @@
 package com.aynuaio.www.utils
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 /**
  * 日志脱敏的回归测试。
@@ -187,5 +190,45 @@ class AppLoggerMaskingTest {
         assertTrue(line.contains("orderInfo=***"))
         assertFalse(line.contains("secret_biz"))
         assertFalse(line.contains("rsa_sig_999"))
+    }
+
+    @Test
+    fun `write started before clear cannot commit into next session`() {
+        val staleSession = AppLogger.captureSession()
+        AppLogger.clear()
+        assertFalse(AppLogger.commitLine("stale line", staleSession))
+        assertTrue(AppLogger.getLogs().isEmpty())
+        val currentSession = AppLogger.captureSession()
+        assertTrue(AppLogger.commitLine("current line", currentSession))
+        assertEquals(listOf("current line"), AppLogger.getLogs())
+        AppLogger.clear()
+    }
+
+    @Test
+    fun `clear removes log file export cache and revokes exported uris`() {
+        AppLogger.clear()
+        val root = Files.createTempDirectory("applogger-test").toFile()
+        val log = File(root, "aynu_aio_log.txt")
+        val exportDir = File(root, "logs").apply { mkdirs() }
+        val exported = File(exportDir, "export.txt").apply { writeText("log") }
+        AppLogger.configureFilesForTest(log, exportDir)
+        try {
+            AppLogger.i("hello")
+            assertTrue(log.exists())
+            AppLogger.recordExportedUri("content://com.aynuaio.www.fileprovider/logs/a.txt")
+            val revoked = mutableListOf<String>()
+            AppLogger.uriRevokerForTest = { revoked.add(it) }
+
+            AppLogger.clear()
+
+            assertFalse(log.exists())
+            assertFalse(exported.exists())
+            assertEquals(listOf("content://com.aynuaio.www.fileprovider/logs/a.txt"), revoked)
+            assertEquals(0, AppLogger.exportedUriCount())
+        } finally {
+            AppLogger.uriRevokerForTest = null
+            AppLogger.configureFilesForTest(null, null)
+            root.deleteRecursively()
+        }
     }
 }

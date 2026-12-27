@@ -1,6 +1,8 @@
 package com.aynuaio.www.utils
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.util.Log
 import java.io.File
 import java.time.LocalDateTime
@@ -23,18 +25,33 @@ object AppLogger {
     private const val MAX_MEMORY_LOGS = 300
     private const val MAX_FILE_SIZE = 2 * 1024 * 1024L // 2MB
     private const val LOG_FILE_NAME = "aynu_aio_log.txt"
+    private const val EXPORT_DIR_NAME = "logs"
 
     private val memoryLogs = ArrayDeque<String>()
     private val timeFmt = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss.SSS", Locale.getDefault())
-    private val fileLock = Any()
+    /** 内存、文件、导出清理与写入共用的唯一锁。 */
+    private val lock = Any()
+    /** 会话代次：注销 clear() 递增后，先前已开始的写入会被丢弃，避免跨过清理写回。 */
+    private var session = 0L
+    private val exportedUris = LinkedHashSet<String>()
 
     @Volatile private var logFile: File? = null
+    @Volatile private var exportDir: File? = null
+    @Volatile private var appContext: Context? = null
     @Volatile private var ready = false
+
+    internal var uriRevokerForTest: ((String) -> Unit)? = null
 
     fun init(context: Context) {
         if (ready) return
-        logFile = File(context.filesDir, LOG_FILE_NAME)
-        ready = true
+        val app = context.applicationContext
+        synchronized(lock) {
+            if (ready) return
+            appContext = app
+            logFile = File(app.filesDir, LOG_FILE_NAME)
+            exportDir = File(app.cacheDir, EXPORT_DIR_NAME)
+            ready = true
+        }
         i("AppLogger 初始化完成")
     }
 
@@ -48,27 +65,32 @@ object AppLogger {
     }
 
     private fun write(level: String, msg: String) {
+        val startSession = synchronized(lock) { session }
         val line = "${LocalDateTime.now().format(timeFmt)} [$level] ${maskSensitive(msg)}"
-        synchronized(memoryLogs) {
-            memoryLogs.addLast(line)
-            while (memoryLogs.size > MAX_MEMORY_LOGS) memoryLogs.removeFirst()
-        }
-        // 同步打到 logcat（方便有 adb 时看）
-        runCatching { Log.println(Log.INFO, TAG, line) }
-        appendToFile(line)
+        commitLine(line, startSession)
     }
 
-    private fun appendToFile(line: String) {
+    /** 仅当会话代次仍与开始写入时一致，才把整条日志提交到内存和文件。 */
+    internal fun commitLine(line: String, expectedSession: Long): Boolean {
+        synchronized(lock) {
+            if (expectedSession != session) return false
+            memoryLogs.addLast(line)
+            while (memoryLogs.size > MAX_MEMORY_LOGS) memoryLogs.removeFirst()
+            // 同步打到 logcat（方便有 adb 时看）
+            runCatching { Log.println(Log.INFO, TAG, line) }
+            appendToFileLocked(line)
+            return true
+        }
+    }
+
+    private fun appendToFileLocked(line: String) {
         val f = logFile ?: return
-        synchronized(fileLock) {
-            runCatching {
-                if (f.exists() && f.length() > MAX_FILE_SIZE) {
-                    // 截断和追加必须共用一把锁，否则并发写入时可能交错或覆盖刚写入的日志。
-                    val keep = f.readText().takeLast((MAX_FILE_SIZE / 2).toInt())
-                    f.writeText(keep)
-                }
-                f.appendText(line + "\n")
+        runCatching {
+            if (f.exists() && f.length() > MAX_FILE_SIZE) {
+                val keep = f.readText().takeLast((MAX_FILE_SIZE / 2).toInt())
+                f.writeText(keep)
             }
+            f.appendText(line + "\n")
         }
     }
 
@@ -115,7 +137,7 @@ object AppLogger {
     }
 
     /** 取内存中的日志（供界面显示） */
-    fun getLogs(): List<String> = synchronized(memoryLogs) { memoryLogs.toList() }
+    fun getLogs(): List<String> = synchronized(lock) { memoryLogs.toList() }
 
     /** 导出用的日志文件 */
     fun logFile(): File? = logFile
@@ -130,7 +152,7 @@ object AppLogger {
      */
     fun fileLineCount(): Int {
         val f = logFile ?: return 0
-        return synchronized(fileLock) {
+        return synchronized(lock) {
             runCatching { f.readLines().size }.getOrDefault(0)
         }
     }
@@ -147,7 +169,7 @@ object AppLogger {
     fun tailLines(maxLines: Int): List<String> {
         val f = logFile ?: return emptyList()
         if (maxLines <= 0) return emptyList()
-        return synchronized(fileLock) {
+        return synchronized(lock) {
             runCatching {
                 val all = f.readLines()
                 if (all.size <= maxLines) all else all.takeLast(maxLines)
@@ -155,11 +177,49 @@ object AppLogger {
         }
     }
 
-    /** 清空内存与文件日志 */
+    /** 记录通过 FileProvider 导出的 URI，注销时撤销授权。 */
+    fun recordExportedUri(uri: String) {
+        synchronized(lock) { exportedUris.add(uri) }
+    }
+
+    internal fun exportedUriCount(): Int = synchronized(lock) { exportedUris.size }
+
+    internal fun captureSession(): Long = synchronized(lock) { session }
+
+    internal fun configureFilesForTest(log: File?, exports: File?) {
+        synchronized(lock) {
+            logFile = log
+            exportDir = exports
+        }
+    }
+
+    /** 清空内存、文件日志，并删除应用缓存的导出文件与对应 URI 授权。 */
     fun clear() {
-        synchronized(memoryLogs) { memoryLogs.clear() }
-        synchronized(fileLock) {
+        synchronized(lock) {
+            session++
+            memoryLogs.clear()
             runCatching { logFile?.delete() }
+            clearExportCacheLocked()
+        }
+    }
+
+    private fun clearExportCacheLocked() {
+        exportDir?.let { dir ->
+            dir.listFiles()?.forEach { file -> runCatching { file.delete() } }
+        }
+        if (exportedUris.isEmpty()) return
+        val uris = exportedUris.toList()
+        exportedUris.clear()
+        val revoker = uriRevokerForTest
+        val ctx = appContext
+        for (raw in uris) {
+            runCatching {
+                if (revoker != null) {
+                    revoker(raw)
+                } else {
+                    ctx?.revokeUriPermission(Uri.parse(raw), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
         }
     }
 
