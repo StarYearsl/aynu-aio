@@ -529,7 +529,7 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
         val pending = pendingQr
         pendingQr = null
         if (granted && pending != null) {
-            controller.handlePddQrPayload(pending.first, pending.second)
+            controller.handlePddQrPayload(pending.first, pending.second, userConfirmed = true)
         } else if (!granted && pending != null) {
             Toast.makeText(context, "需要存储权限才能临时保存登录二维码", Toast.LENGTH_SHORT).show()
         }
@@ -575,6 +575,10 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                     ) { Text("全屏", fontSize = 13.sp, fontWeight = FontWeight.Medium) }
                 }
             }
+            Spacer(Modifier.height(10.dp))
+        }
+        if (!loggingOut && !controller.pddSecureBridgeAvailable) {
+            PickupStatusRow("当前系统 WebView 不支持安全消息桥，已禁用页面二维码保存；请升级系统 WebView，或使用下方官方 App/扫一扫操作。")
             Spacer(Modifier.height(10.dp))
         }
         if (!loggingOut) {
@@ -630,6 +634,10 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
 
                                 override fun onWebGone(generation: Long) {
                                     controller.pddOnWebGone(generation)
+                                }
+
+                                override fun onSecureBridgeState(generation: Long, available: Boolean) {
+                                    controller.pddOnSecureBridgeState(generation, available)
                                 }
                             }
                         ).also { web ->
@@ -735,6 +743,7 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                         if (!hadAuthorizedHint) controller.requestPddFullscreen()
                     },
                     onOfficialApp = controller::openPddIdentityApp,
+                    onOfficialScanApp = controller::openPddScanApp,
                     onLogout = { confirmLogout = true }
                 )
             }
@@ -773,7 +782,7 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                         pendingQr = generation to base64Png
                         permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                     } else {
-                        controller.handlePddQrPayload(generation, base64Png)
+                        controller.handlePddQrPayload(generation, base64Png, userConfirmed = true)
                     }
                 }) {
                     Text("继续")
@@ -796,9 +805,13 @@ private fun PddActionBar(
     onRefresh: () -> Unit,
     onRetry: () -> Unit,
     onOfficialApp: () -> Unit,
+    onOfficialScanApp: () -> Unit,
     onLogout: () -> Unit
 ) {
-    val lowKey = listOf(PickupAction("官方 App", onOfficialApp))
+    val lowKey = listOf(
+        PickupAction("官方 App", onOfficialApp),
+        PickupAction("扫一扫", onOfficialScanApp)
+    )
     when (stage) {
         PddStage.READY -> PickupActionBar(
             secondary = listOf(PickupAction("刷新", onRefresh), PickupAction("放大", onFullscreen)),

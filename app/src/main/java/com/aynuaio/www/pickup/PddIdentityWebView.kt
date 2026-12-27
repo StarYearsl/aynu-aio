@@ -57,6 +57,7 @@ class PddIdentityWebView(
         fun onExternalAppLink(generation: Long, link: String)
         fun onNotice(message: String)
         fun onWebGone(generation: Long)
+        fun onSecureBridgeState(generation: Long, available: Boolean)
     }
 
     private var destroyed = false
@@ -79,6 +80,7 @@ class PddIdentityWebView(
     private var autoOpenQrPending = false
     private var qrOpenAttempts = 0
     private var awaitingValidation = false
+    private var webMessageListenerInstalled = false
     private val handler = Handler(Looper.getMainLooper())
     private val autoOpenQrRunnable = object : Runnable {
         override fun run() {
@@ -351,17 +353,8 @@ class PddIdentityWebView(
         }
         webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(message: ConsoleMessage): Boolean {
-                val value = message.message() ?: return false
-                if (destroyed) return true
-                // Only accept nonce-wrapped native protocol messages from the official host document.
-                val parsed = PddNativeBridgePolicy.parse(
-                    raw = value,
-                    expectedNonce = bridgeToken,
-                    currentUrl = url,
-                    sourceId = message.sourceId()
-                )
-                if (parsed != null) handleBridgeMessage(parsed)
-                // Swallow all page console output; official console messages are never copied to logs.
+                // Console messages have no reliable main-frame origin proof and are never treated as
+                // native instructions. Old WebViews use the explicit native fallback actions instead.
                 return true
             }
 
@@ -370,7 +363,7 @@ class PddIdentityWebView(
             }
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-            runCatching {
+            webMessageListenerInstalled = runCatching {
                 WebViewCompat.addWebMessageListener(
                     this,
                     PddNativeBridgePolicy.BRIDGE_NAME,
@@ -386,8 +379,10 @@ class PddIdentityWebView(
                     )
                     if (parsed != null) handleBridgeMessage(parsed)
                 }
-            }
+                true
+            }.getOrDefault(false)
         }
+        listener.onSecureBridgeState(generation, webMessageListenerInstalled)
     }
 
     private fun handleBridgeMessage(message: PddNativeBridgePolicy.Message) {

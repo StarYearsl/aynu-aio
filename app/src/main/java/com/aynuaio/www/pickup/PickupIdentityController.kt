@@ -99,6 +99,8 @@ class PickupIdentityController(
         private set
     var pddEverReadyHint by mutableStateOf(PrefsHelper.pddPickupEverReady)
         private set
+    var pddSecureBridgeAvailable by mutableStateOf(true)
+        private set
     var toast by mutableStateOf<String?>(null)
 
     private var taobaoActive = false
@@ -319,8 +321,9 @@ class PickupIdentityController(
         return true
     }
 
-    fun handlePddQrPayload(generation: Long, base64Png: String) {
+    fun handlePddQrPayload(generation: Long, base64Png: String, userConfirmed: Boolean = false) {
         if (generation != pddGeneration || selectedPlatform != PickupPlatform.PDD) return
+        if (!PddNativeBridgePolicy.canDeliverQrPayload(pddSecureBridgeAvailable, userConfirmed)) return
         scope.launch {
             val saved = withContext(Dispatchers.IO) { qrTempStore.save(base64Png) }
             if (generation != pddGeneration || selectedPlatform != PickupPlatform.PDD) {
@@ -381,6 +384,7 @@ class PickupIdentityController(
         pddGeneration++
         pddFullscreen = PddPresentationPolicy.onPlatformLeft()
         awaitingPddExternalReturn = false
+        pddSecureBridgeAvailable = true
         pdd = PddUiState(stage = PddStage.IDLE, message = null, generation = pddGeneration)
     }
 
@@ -389,6 +393,11 @@ class PickupIdentityController(
         pddGeneration++
         pddFullscreen = PddPresentationPolicy.onPlatformLeft()
         pdd = PddUiState(stage = PddStage.DEGRADED, message = "网页组件已停止，请点重试", generation = pddGeneration)
+    }
+
+    fun pddOnSecureBridgeState(generation: Long, available: Boolean) {
+        if (generation != pddGeneration) return
+        pddSecureBridgeAvailable = available
     }
 
     fun logoutPdd() {

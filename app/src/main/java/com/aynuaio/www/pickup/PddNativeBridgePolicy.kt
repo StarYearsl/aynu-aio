@@ -35,16 +35,21 @@ object PddNativeBridgePolicy {
 
     fun wrap(nonce: String, message: String): String = MESSAGE_PREFIX + nonce + ":" + message
 
+    /** Only the modern origin-restricted main-frame listener plus explicit native confirmation may hand off a QR. */
+    fun canDeliverQrPayload(secureBridgeAvailable: Boolean, userConfirmed: Boolean): Boolean =
+        secureBridgeAvailable && userConfirmed
+
     fun parse(
         raw: String?,
         expectedNonce: String,
         currentUrl: String?,
-        sourceOrigin: String? = null,
+        sourceOrigin: String?,
         isMainFrame: Boolean = true,
         sourceId: String? = null
     ): Message? {
         if (raw == null || currentUrl == null || expectedNonce.isEmpty() || !isMainFrame) return null
-        if (sourceOrigin != null && !originMatches(sourceOrigin)) return null
+        // 旧 console 路径没有可靠来源证明：必须由 WebMessageListener 提供官方 origin。
+        if (sourceOrigin == null || !originMatches(sourceOrigin)) return null
         if (!sourceId.isNullOrBlank() && !IdentityUrlPolicy.isPddHost(sourceId)) return null
         if (!raw.startsWith(MESSAGE_PREFIX)) return null
         val rest = raw.substring(MESSAGE_PREFIX.length)
