@@ -28,6 +28,13 @@ object PrefsHelper {
         "ujingToken", "ujingMobile", "ujingTokenSavedAt", "ujingSavedDevicesJson",
         "verifiedStudent", "powerSnapshot", SAVED_PASSWORD_LOGIN
     )
+    private val UI_KEYS = setOf(
+        "ujingOnboardingSkipped", "userCardOrder", "userHiddenCards",
+        "userProfileCardOrder", "userProfileHiddenCards", "userSettingsCardOrder",
+        "userSettingsHiddenCards", "userFeatureCardOrder", "themeMode",
+        "electricityEnabled", "pickupPlatform", "pddPickupEverReady",
+        "trendRange", "trendChartType", "trendCollapsed"
+    )
 
     @Volatile private lateinit var prefs: SharedPreferences
     @Volatile private lateinit var uiPrefs: SharedPreferences
@@ -74,42 +81,86 @@ object PrefsHelper {
         if (encrypted != null) {
             prefs = encrypted
             usingPlaintextFallback = false
-            // 加密恢复后先把旧明文里必要的敏感键迁移进加密存储，再彻底删除明文文件。
-            if (legacyPlain != null) {
-                runCatching { migrateLegacyPlain(legacyPlain, encrypted) }
+            // 旧版本的 UI 偏好曾保存在加密文件或回退明文文件中，先迁移到独立 UI 文件。
+            if (legacyPlain != null && !migrateUiPrefs(legacyPlain, uiPrefs, uiEntriesForMigration(legacyPlain.all))) {
+                AppLogger.w("旧版界面偏好从明文文件迁移失败，保留原文件以便下次重试")
+            }
+            if (!migrateUiPrefs(encrypted, uiPrefs, uiEntriesForMigration(encrypted.all))) {
+                AppLogger.w("旧版界面偏好从加密文件迁移失败，保留原值以便下次重试")
+            }
+            // 只有敏感键全部提交成功后才销毁旧明文文件，失败时保留以便下次启动重试。
+            val plainMigrated = legacyPlain == null || migrateLegacyPlain(legacyPlain, encrypted)
+            if (plainMigrated) {
+                if (!destroyLegacyPlain(appContext, legacyPlain)) {
+                    AppLogger.w("旧明文偏好清理失败，将在下次启动重试")
+                }
+            } else {
+                AppLogger.w("旧明文偏好迁移提交失败，保留原文件以便下次启动重试")
             }
         } else {
             // 失败即关闭：敏感写入全部被拒绝；prefs 指向独立的非敏感 UI 文件以免误写。
             prefs = uiPrefs
             usingPlaintextFallback = true
             AppLogger.w("加密存储初始化失败，已禁用敏感偏好读写，请清除应用数据后重试")
+            if (legacyPlain != null) {
+                migrateUiPrefs(legacyPlain, uiPrefs, uiEntriesForMigration(legacyPlain.all))
+                if (!destroyLegacyPlain(appContext, legacyPlain)) {
+                    AppLogger.w("旧明文偏好清理失败，将在下次启动重试")
+                }
+            }
         }
-        destroyLegacyPlain(appContext, legacyPlain)
     }
 
     @Synchronized
-    private fun migrateLegacyPlain(legacy: SharedPreferences, secure: SharedPreferences) {
+    internal fun migrateLegacyPlain(legacy: SharedPreferences, secure: SharedPreferences): Boolean {
         val entries = sensitiveEntriesForMigration(legacy.all)
-        if (entries.isEmpty()) return
-        val editor = secure.edit()
-        for ((key, value) in entries) {
-            if (secure.contains(key)) continue
-            when (value) {
-                is String -> editor.putString(key, value)
-                is Long -> editor.putLong(key, value)
-                is Int -> editor.putInt(key, value)
-                is Float -> editor.putFloat(key, value)
-                is Boolean -> editor.putBoolean(key, value)
-                is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+        if (entries.isEmpty()) return true
+        return try {
+            val editor = secure.edit()
+            for ((key, value) in entries) {
+                if (secure.contains(key)) continue
+                putPreference(editor, key, value)
             }
+            editor.commit()
+        } catch (_: Exception) {
+            false
         }
-        editor.commit()
     }
 
-    private fun destroyLegacyPlain(appContext: Context, legacy: SharedPreferences?) {
-        // 覆盖清除并删除整个文件，避免旧版本留下的明文副本继续可读。
-        runCatching { legacy?.edit()?.clear()?.commit() }
-        runCatching { appContext.deleteSharedPreferences(FILE_PLAIN) }
+    @Synchronized
+    internal fun migrateUiPrefs(source: SharedPreferences, target: SharedPreferences, entries: Map<String, Any>): Boolean {
+        if (entries.isEmpty()) return true
+        return try {
+            val editor = target.edit()
+            var changed = false
+            for ((key, value) in entries) {
+                if (target.contains(key)) continue
+                putPreference(editor, key, value)
+                changed = true
+            }
+            if (!changed) true else editor.commit()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun putPreference(editor: SharedPreferences.Editor, key: String, value: Any) {
+        when (value) {
+            is String -> editor.putString(key, value)
+            is Long -> editor.putLong(key, value)
+            is Int -> editor.putInt(key, value)
+            is Float -> editor.putFloat(key, value)
+            is Boolean -> editor.putBoolean(key, value)
+            is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+        }
+    }
+
+    private fun destroyLegacyPlain(appContext: Context, legacy: SharedPreferences?): Boolean {
+        if (legacy == null) return true
+        // 覆盖清除并删除整个文件，避免旧版本留下的明文副本继续可读；两者都成功才算清理完成。
+        val cleared = runCatching { legacy.edit().clear().commit() }.getOrDefault(false)
+        val deleted = runCatching { appContext.deleteSharedPreferences(FILE_PLAIN) }.getOrDefault(false)
+        return cleared && deleted
     }
 
     internal fun isSensitivePrefsKey(key: String): Boolean =
@@ -121,6 +172,32 @@ object PrefsHelper {
         all.entries.mapNotNull { (key, value) ->
             if (value != null && isSensitivePrefsKey(key)) key to value else null
         }.toMap()
+
+    internal fun uiEntriesForMigration(all: Map<String, *>): Map<String, Any> =
+        all.entries.mapNotNull { (key, value) ->
+            if (value != null && key in UI_KEYS) key to value else null
+        }.toMap()
+
+    private fun uiString(key: String, default: String = ""): String {
+        if (uiPrefs.contains(key)) return uiPrefs.getString(key, default) ?: default
+        val secure = encryptedPrefs
+        if (secure != null && secure.contains(key)) return secure.getString(key, default) ?: default
+        return default
+    }
+
+    private fun uiStringOrNull(key: String): String? {
+        if (uiPrefs.contains(key)) return uiPrefs.getString(key, null)
+        val secure = encryptedPrefs
+        if (secure != null && secure.contains(key)) return secure.getString(key, null)
+        return null
+    }
+
+    private fun uiBoolean(key: String, default: Boolean): Boolean {
+        if (uiPrefs.contains(key)) return uiPrefs.getBoolean(key, default)
+        val secure = encryptedPrefs
+        if (secure != null && secure.contains(key)) return secure.getBoolean(key, default)
+        return default
+    }
 
     private fun sensitiveString(key: String, default: String = ""): String =
         if (usingPlaintextFallback) default else prefs.getString(key, default) ?: default
@@ -212,7 +289,7 @@ object PrefsHelper {
         get() = if (usingPlaintextFallback) 0L else prefs.getLong("ujingTokenSavedAt", 0L)
         set(v) { if (!usingPlaintextFallback) prefs.edit().putLong("ujingTokenSavedAt", v).apply() }
     var ujingOnboardingSkipped: Boolean
-        get() = uiPrefs.getBoolean("ujingOnboardingSkipped", false)
+        get() = uiBoolean("ujingOnboardingSkipped", false)
         set(v) = uiPrefs.edit().putBoolean("ujingOnboardingSkipped", v).apply()
     /** 常用洗衣机 JSON 列表：退出登录时保留，避免用户丢失收藏的机器。 */
     var ujingSavedDevicesJson: String get() = sensitiveString("ujingSavedDevicesJson")
@@ -269,21 +346,22 @@ object PrefsHelper {
             // 兜底：即使加密存储清理异常也不崩溃，登录态由内存态管理
         }
         appContextRef?.let { ctx ->
-            destroyLegacyPlain(ctx, runCatching {
+            val destroyed = destroyLegacyPlain(ctx, runCatching {
                 ctx.getSharedPreferences(FILE_PLAIN, Context.MODE_PRIVATE)
             }.getOrNull())
+            if (!destroyed) AppLogger.w("旧明文偏好清理失败，将在下次启动重试")
         }
     }
 
     // ── 「我的」页面卡片顺序 / 已隐藏卡片（逗号分隔的枚举名） ──
-    var userCardOrder: String get() = uiPrefs.getString("userCardOrder", "") ?: ""; set(v) = uiPrefs.edit().putString("userCardOrder", v).apply()
-    var userHiddenCards: String get() = uiPrefs.getString("userHiddenCards", "") ?: ""; set(v) = uiPrefs.edit().putString("userHiddenCards", v).apply()
-    var userProfileCardOrder: String get() = uiPrefs.getString("userProfileCardOrder", "") ?: ""; set(v) = uiPrefs.edit().putString("userProfileCardOrder", v).apply()
-    var userProfileHiddenCards: String get() = uiPrefs.getString("userProfileHiddenCards", "") ?: ""; set(v) = uiPrefs.edit().putString("userProfileHiddenCards", v).apply()
-    var userSettingsCardOrder: String get() = uiPrefs.getString("userSettingsCardOrder", "") ?: ""; set(v) = uiPrefs.edit().putString("userSettingsCardOrder", v).apply()
-    var userSettingsHiddenCards: String get() = uiPrefs.getString("userSettingsHiddenCards", "") ?: ""; set(v) = uiPrefs.edit().putString("userSettingsHiddenCards", v).apply()
+    var userCardOrder: String get() = uiString("userCardOrder"); set(v) = uiPrefs.edit().putString("userCardOrder", v).apply()
+    var userHiddenCards: String get() = uiString("userHiddenCards"); set(v) = uiPrefs.edit().putString("userHiddenCards", v).apply()
+    var userProfileCardOrder: String get() = uiString("userProfileCardOrder"); set(v) = uiPrefs.edit().putString("userProfileCardOrder", v).apply()
+    var userProfileHiddenCards: String get() = uiString("userProfileHiddenCards"); set(v) = uiPrefs.edit().putString("userProfileHiddenCards", v).apply()
+    var userSettingsCardOrder: String get() = uiString("userSettingsCardOrder"); set(v) = uiPrefs.edit().putString("userSettingsCardOrder", v).apply()
+    var userSettingsHiddenCards: String get() = uiString("userSettingsHiddenCards"); set(v) = uiPrefs.edit().putString("userSettingsHiddenCards", v).apply()
 
-    val userFeatureCardOrder: String? get() = uiPrefs.getString("userFeatureCardOrder", null)
+    val userFeatureCardOrder: String? get() = uiStringOrNull("userFeatureCardOrder")
 
     fun saveUserCardLayout(
         profileOrder: String,
@@ -310,7 +388,7 @@ object PrefsHelper {
     }
 
     var themeMode: String
-        get() = uiPrefs.getString("themeMode", "SYSTEM") ?: "SYSTEM"
+        get() = uiString("themeMode", "SYSTEM")
         set(value) = uiPrefs.edit().putString("themeMode", value).apply()
 
     // 教务绑定不允许降级写入明文存储。
@@ -332,30 +410,30 @@ object PrefsHelper {
             encryptedPrefs?.edit()?.putString("powerSnapshot", value?.let { gson.toJson(it) })?.apply()
         }
 
-    var electricityEnabled: Boolean get() = uiPrefs.getBoolean("electricityEnabled", true)
+    var electricityEnabled: Boolean get() = uiBoolean("electricityEnabled", true)
         set(v) = uiPrefs.edit().putBoolean("electricityEnabled", v).apply()
 
     /** 取件身份码上次停留的平台：pdd（默认）/ taobao。 */
-    var pickupPlatform: String get() = uiPrefs.getString("pickupPlatform", "pdd") ?: "pdd"
+    var pickupPlatform: String get() = uiString("pickupPlatform", "pdd")
         set(v) = uiPrefs.edit().putString("pickupPlatform", v).apply()
 
     /**
      * 拼多多「曾出码」非敏感提示（仅布尔值，不含码值/账号/凭据）。
      * 只用于重进活跃卡片时在后台尝试加载一次官方入口，绝不代表已登录。
      */
-    var pddPickupEverReady: Boolean get() = uiPrefs.getBoolean("pddPickupEverReady", false)
+    var pddPickupEverReady: Boolean get() = uiBoolean("pddPickupEverReady", false)
         set(v) = uiPrefs.edit().putBoolean("pddPickupEverReady", v).apply()
 
     /**
      * 消费趋势卡片的视图状态（跨会话保留）。
      */
-    var trendRange: String get() = uiPrefs.getString("trendRange", "LAST_7_DAYS") ?: "LAST_7_DAYS"
+    var trendRange: String get() = uiString("trendRange", "LAST_7_DAYS")
         set(v) = uiPrefs.edit().putString("trendRange", v).apply()
 
-    var trendChartType: String get() = uiPrefs.getString("trendChartType", "LINE") ?: "LINE"
+    var trendChartType: String get() = uiString("trendChartType", "LINE")
         set(v) = uiPrefs.edit().putString("trendChartType", v).apply()
 
-    var trendCollapsed: Boolean get() = uiPrefs.getBoolean("trendCollapsed", true)
+    var trendCollapsed: Boolean get() = uiBoolean("trendCollapsed", true)
         set(v) = uiPrefs.edit().putBoolean("trendCollapsed", v).apply()
 
     // 退出后保留当日额度，重新登录不能重新获得已耗尽的次数；不同账户不会共享额度。

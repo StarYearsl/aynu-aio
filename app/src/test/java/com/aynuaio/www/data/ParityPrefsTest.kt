@@ -135,4 +135,91 @@ class ParityPrefsTest {
         assertEquals("[{\"name\":\"washer\"}]", values["ujingSavedDevicesJson"])
         assertTrue(values.keys.any { it.startsWith("useCodeQuota_") })
     }
+
+    private fun fakePrefs(
+        store: MutableMap<String, Any?>,
+        commitResult: Boolean = true
+    ): SharedPreferences {
+        lateinit var prefs: SharedPreferences
+        val editor = Proxy.newProxyInstance(
+            SharedPreferences.Editor::class.java.classLoader,
+            arrayOf(SharedPreferences.Editor::class.java)
+        ) { proxy, method, args ->
+            when (method.name) {
+                "putString", "putBoolean", "putInt", "putLong", "putFloat", "putStringSet" -> {
+                    store[args!![0] as String] = args[1]
+                    proxy
+                }
+                "remove" -> {
+                    store.remove(args!![0] as String)
+                    proxy
+                }
+                "clear" -> {
+                    // clear() is applied when committed/applied below.
+                    proxy
+                }
+                "apply" -> null
+                "commit" -> commitResult
+                else -> error("Unexpected editor call: ${method.name}")
+            }
+        }
+        prefs = Proxy.newProxyInstance(
+            SharedPreferences::class.java.classLoader,
+            arrayOf(SharedPreferences::class.java)
+        ) { _, method, args ->
+            when {
+                method.name == "edit" -> editor
+                method.name == "getAll" -> store.toMap()
+                method.name == "contains" -> store.containsKey(args!![0])
+                method.name.startsWith("get") -> store[args!![0]] ?: args[1]
+                else -> error("Unexpected prefs call: ${method.name}")
+            }
+        } as SharedPreferences
+        return prefs
+    }
+
+    @Test fun `ui preference migration copies theme layout and pickup platform without overwriting target`() {
+        val sourceValues = mutableMapOf<String, Any?>(
+            "themeMode" to "DARK",
+            "userCardOrder" to "ACCOUNT,LOG",
+            "userProfileCardOrder" to "ACCOUNT",
+            "pickupPlatform" to "taobao",
+            "pddPickupEverReady" to true,
+            "loginCode" to "secret"
+        )
+        val targetValues = mutableMapOf<String, Any?>("themeMode" to "LIGHT")
+        val source = fakePrefs(sourceValues)
+        val target = fakePrefs(targetValues)
+
+        val entries = PrefsHelper.uiEntriesForMigration(sourceValues)
+        assertTrue(PrefsHelper.migrateUiPrefs(source, target, entries))
+
+        assertEquals("LIGHT", target.getString("themeMode", ""))
+        assertEquals("ACCOUNT,LOG", target.getString("userCardOrder", ""))
+        assertEquals("ACCOUNT", target.getString("userProfileCardOrder", ""))
+        assertEquals("taobao", target.getString("pickupPlatform", ""))
+        assertTrue(target.getBoolean("pddPickupEverReady", false))
+        assertFalse(target.contains("loginCode"))
+    }
+
+    @Test fun `legacy plain migration reports commit failure and sensitive source remains available`() {
+        val sourceValues = mutableMapOf<String, Any?>(
+            "loginCode" to "lc",
+            "telephone" to "13800138000",
+            "themeMode" to "DARK"
+        )
+        val targetValues = mutableMapOf<String, Any?>()
+        val source = fakePrefs(sourceValues)
+        val target = fakePrefs(targetValues, commitResult = false)
+
+        assertFalse(PrefsHelper.migrateLegacyPlain(source, target))
+        assertEquals("lc", source.getString("loginCode", ""))
+        assertEquals("13800138000", source.getString("telephone", ""))
+        assertEquals("DARK", source.getString("themeMode", ""))
+
+        val retryTarget = fakePrefs(mutableMapOf())
+        assertTrue(PrefsHelper.migrateLegacyPlain(source, retryTarget))
+        assertEquals("lc", retryTarget.getString("loginCode", ""))
+        assertEquals("DARK", retryTarget.getString("themeMode", "DARK"))
+    }
 }
