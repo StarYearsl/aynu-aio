@@ -98,7 +98,7 @@ enum class UserCardType(val title: String) {
     ACCOUNT("趣智校园账号"),
     UJING_ACCOUNT("U净账号"),
     ACADEMIC("教务账号"),
-    ELECTRICITY("展示电费页"),
+    ELECTRICITY("展示电费"),
     UPDATE("软件更新"),
     LOG("运行日志"),
     FEATURE_MANAGEMENT("开关管理")

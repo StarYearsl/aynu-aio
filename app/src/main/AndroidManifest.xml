@@ -7,10 +7,13 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 扫描 U净洗衣机二维码 -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- 仅 Android 8/9 临时保存拼多多登录二维码到相册，供官方扫一扫相册识别；完成后删除 -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <queries>
         <package android:name="com.eg.android.AlipayGphone" />
+        <package android:name="com.xunmeng.pinduoduo" />
     </queries>
 
     <application

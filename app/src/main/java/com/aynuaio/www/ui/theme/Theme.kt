@@ -30,14 +30,14 @@ fun ThemePreference.resolve(isSystemDark: Boolean): ThemeMode = when (this) {
 fun Context.isSystemDarkMode(): Boolean =
     (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
-/** 功能页主题色：洗衣（清新绿） / 洗澡（经典蓝） / 电费（浅黄） */
+/** 功能页主题色：洗衣（清新绿） / 洗澡（经典蓝） / 其他（浅黄） */
 enum class PageAccent { GREEN, BLUE, YELLOW }
 
 /**
  * 计算当前页面应使用的主题色：
  * - Tab 0（洗衣）-> 清新绿
  * - Tab 1（洗澡）-> 经典蓝
- * - Tab 3（电费）-> 浅黄，位于我的左侧
+ * - Tab 3（其他）-> 浅黄，位于我的左侧
  * - Tab 2（我的）-> 跟随上一个停留的功能页主题色
  */
 fun resolvePageAccent(currentTab: Int, lastServiceTab: Int): PageAccent = when (currentTab) {

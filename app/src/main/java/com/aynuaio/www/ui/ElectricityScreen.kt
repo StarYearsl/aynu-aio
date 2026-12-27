@@ -4,20 +4,14 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.ExperimentalMaterialApi
-import androidx.compose.material.pullrefresh.PullRefreshIndicator
-import androidx.compose.material.pullrefresh.pullRefresh
-import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -28,6 +22,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aynuaio.www.ui.theme.AppColors
 import com.aynuaio.www.data.PowerReading
+import com.composables.icons.lucide.ChevronDown
+import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Zap
 import kotlinx.coroutines.launch
@@ -124,42 +120,27 @@ private fun AcademicDialog(state: ElectricityState, dismiss: () -> Unit) {
     )
 }
 
-@OptIn(ExperimentalMaterialApi::class)
+/** 电费模块内容：作为「其他」页的一部分渲染，生命周期和下拉刷新由 OtherScreen 统一管理。 */
 @Composable
-internal fun ElectricityScreen(state: ElectricityState, active: Boolean) {
+internal fun ElectricitySection(state: ElectricityState) {
     val bound = state.student != null
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(active, state.student, lifecycle) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) state.onEnter()
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(Modifier.heightIn(min = 48.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("电费", Modifier.reportToastPageTitleCenter().weight(1f),
+                color = AppColors.TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            if (bound) Text("下拉刷新", color = AppColors.TextSecondary, fontSize = 12.sp)
         }
-        if (active && bound) lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
-    val pull = rememberPullRefreshState(state.loading, state::refresh)
-    Box(Modifier.fillMaxSize().statusBarsPadding()) {
-        Column(Modifier.fillMaxSize().pullRefresh(pull, enabled = bound)
-            .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 20.dp)
-            .navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(Modifier.heightIn(min = 48.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("电费", Modifier.reportToastPageTitleCenter().weight(1f),
-                    color = AppColors.TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                if (bound) Text("下拉刷新", color = AppColors.TextSecondary, fontSize = 12.sp)
-            }
-            if (!bound) {
-                PowerHeader("宿舍用电", "绑定教务后查看剩余电量和近七天用电趋势")
-                AcademicCard(state)
+        if (!bound) {
+            PowerHeader("宿舍用电", "绑定教务后查看剩余电量和近七天用电趋势")
+            AcademicCard(state)
+        } else {
+            if (state.readings.isEmpty()) {
+                PowerHeader("宿舍用电", state.message ?: "正在获取宿舍电量…")
             } else {
-                if (state.readings.isEmpty()) {
-                    PowerHeader("宿舍用电", state.message ?: "正在获取宿舍电量…")
-                } else {
-                    state.message?.let { Text(it, color = AppColors.TextSecondary) }
-                    state.readings.forEach { PowerDetails(it) }
-                }
+                state.message?.let { Text(it, color = AppColors.TextSecondary) }
+                state.readings.forEach { PowerDetails(it) }
             }
-            Spacer(Modifier.height(96.dp))
         }
-        PullRefreshIndicator(state.loading, pull, Modifier.align(Alignment.TopCenter))
     }
 }
 
@@ -188,21 +169,35 @@ private fun PowerDetails(data: PowerReading) {
             }
             if (data.partial) Text("本房间有多块电表，仅展示第一块。", color = AppColors.TextSecondary, fontSize = 12.sp)
             HorizontalDivider(color = AppColors.Border)
-            Text("近七天用电（度）", fontWeight = FontWeight.SemiBold, color = AppColors.TextPrimary)
             val week = data.week.takeLast(7)
-            if (week.none { it.usage != null }) {
-                Text(if (data.detailsUnavailable) "未能获取电表明细，请下拉重试" else "暂无每日用电记录", color = AppColors.TextSecondary)
-            } else {
-                var selected by remember(data.room, week) { mutableIntStateOf(-1) }
-                val point = week.getOrNull(selected)
-                Text(
-                    point?.let { "${it.label}  ·  ${it.usage.display()} 度" } ?: "点击折线查看每日用电量",
-                    color = if (point == null) AppColors.TextSecondary else AppColors.TextPrimary,
-                    fontSize = 12.sp
+            var expanded by remember(data.room, week) { mutableStateOf(false) }
+            Row(
+                Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("近七天用电（度）", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = AppColors.TextPrimary)
+                Icon(
+                    if (expanded) Lucide.ChevronUp else Lucide.ChevronDown,
+                    contentDescription = if (expanded) "折叠近七天用电" else "展开近七天用电",
+                    tint = AppColors.TextSecondary,
+                    modifier = Modifier.size(20.dp)
                 )
-                Column {
-                    TrendChart(week.map { it.usage }, TrendChartType.LINE, selected) { selected = it }
-                    TrendAxisLabels(week.map { it.label })
+            }
+            if (expanded) {
+                if (week.none { it.usage != null }) {
+                    Text(if (data.detailsUnavailable) "未能获取电表明细，请下拉重试" else "暂无每日用电记录", color = AppColors.TextSecondary)
+                } else {
+                    var selected by remember(data.room, week) { mutableIntStateOf(-1) }
+                    val point = week.getOrNull(selected)
+                    Text(
+                        point?.let { "${it.label}  ·  ${it.usage.display()} 度" } ?: "点击折线查看每日用电量",
+                        color = if (point == null) AppColors.TextSecondary else AppColors.TextPrimary,
+                        fontSize = 12.sp
+                    )
+                    Column {
+                        TrendChart(week.map { it.usage }, TrendChartType.LINE, selected) { selected = it }
+                        TrendAxisLabels(week.map { it.label })
+                    }
                 }
             }
         }

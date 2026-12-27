@@ -1,0 +1,75 @@
+package com.aynuaio.www.pickup
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class IdentityCodePolicyTest {
+    private val now = 1_800_000_000_000L
+
+    @Test fun acceptsOnlyStrictCs10() {
+        assertTrue(IdentityCodePolicy.isTaobaoCs10("CS10ABCDEFGHIJ1234"))
+        assertTrue(IdentityCodePolicy.isTaobaoCs10("CS101234567890abcd"))
+        assertFalse(IdentityCodePolicy.isTaobaoCs10("CS80ABCDEFGHIJ1234"))
+        assertFalse(IdentityCodePolicy.isTaobaoCs10("CS20ABCDEFGHIJ1234"))
+        assertFalse(IdentityCodePolicy.isTaobaoCs10("cs10ABCDEFGHIJ1234"))
+        assertFalse(IdentityCodePolicy.isTaobaoCs10("CS10ABCDEFGHIJ123"))
+        assertFalse(IdentityCodePolicy.isTaobaoCs10("CS10ABCDEFGHIJ12345"))
+        assertFalse(IdentityCodePolicy.isTaobaoCs10("CS10ABCDEFGHIJ-234"))
+        assertFalse(IdentityCodePolicy.isTaobaoCs10(null))
+    }
+
+    @Test fun parsesSecondsMillisAndUnixTimestampsLikePrototype() {
+        assertEquals(now + 600_000L, IdentityCodePolicy.taobaoExpiry(600, now))
+        assertEquals(now + 600_000L, IdentityCodePolicy.taobaoExpiry(600_000, now))
+        assertEquals(now + 600_001L, IdentityCodePolicy.taobaoExpiry(600_001, now))
+        assertEquals(now + 1_800_000L, IdentityCodePolicy.taobaoExpiry(now + 3_600_000L, now))
+        val futureSeconds = now / 1000 + 300
+        assertEquals(now + 300_000L, IdentityCodePolicy.taobaoExpiry(futureSeconds, now))
+        assertEquals(now + 300_000L, IdentityCodePolicy.taobaoExpiry(now + 300_000L, now))
+    }
+
+    @Test fun rejectsUnknownOrExpiredExpiry() {
+        assertEquals(0L, IdentityCodePolicy.taobaoExpiry(0, now))
+        assertEquals(0L, IdentityCodePolicy.taobaoExpiry(-1, now))
+        assertEquals(0L, IdentityCodePolicy.taobaoExpiry(now - 1, now))
+        assertEquals(0L, IdentityCodePolicy.taobaoExpiry(3_600_001, now))
+        assertEquals(0L, IdentityCodePolicy.taobaoExpiry(10_000_000_000L, now))
+        assertEquals(0L, IdentityCodePolicy.taobaoExpiry(9_999_999_999_999 + 1, now))
+    }
+
+    @Test fun sanitizesRetCodes() {
+        assertEquals("SUCCESS", IdentityCodePolicy.safeRet("SUCCESS::调用成功"))
+        assertEquals("SUCCESS", IdentityCodePolicy.safeRet("SUCCESS::<script>alert(1)</script>"))
+        assertEquals("OTHER", IdentityCodePolicy.safeRet("SUCCESS<script>"))
+        assertEquals("OTHER", IdentityCodePolicy.safeRet("SUCCESS CALL"))
+        assertEquals("FAIL_SYS_TOKEN_EXPIRED", IdentityCodePolicy.safeRet("FAIL_SYS_TOKEN_EXPIRED::x"))
+        assertEquals("UNKNOWN", IdentityCodePolicy.safeRet(null))
+        assertEquals("UNKNOWN", IdentityCodePolicy.safeRet(""))
+        assertTrue(IdentityCodePolicy.isSuccessRet("SUCCESS::ok"))
+        assertFalse(IdentityCodePolicy.isSuccessRet("FAIL_SYS_TOKEN_EXPIRED::x"))
+    }
+
+    @Test fun formatsRemainingTime() {
+        assertEquals("00:00", IdentityCodePolicy.formatRemaining(0))
+        assertEquals("00:00", IdentityCodePolicy.formatRemaining(-50))
+        assertEquals("00:01", IdentityCodePolicy.formatRemaining(1))
+        assertEquals("00:01", IdentityCodePolicy.formatRemaining(999))
+        assertEquals("01:01", IdentityCodePolicy.formatRemaining(60_500))
+        assertEquals("10:00", IdentityCodePolicy.formatRemaining(600_000))
+    }
+
+    @Test fun logLineContainsNoCredentialsOrCode() {
+        val line = IdentityCodePolicy.logLine("TAOBAO", "READY", 200, "SUCCESS", 153, true)
+        assertEquals("pickup platform=TAOBAO stage=READY http=200 ret=SUCCESS elapsed=153ms session=true", line)
+        val hostile = IdentityCodePolicy.logLine(
+            "TAOBAO;cookie2=secret", "READY?token=abc", 200,
+            "SUCCESS CS10ABCDEFGHIJ1234 Cookie=secret", 10, false
+        )
+        assertFalse(hostile.contains("secret"))
+        assertFalse(hostile.contains("CS10"))
+        assertFalse(hostile.contains("cookie2"))
+        assertTrue(hostile.contains("platform=OTHER"))
+        assertTrue(hostile.contains("stage=OTHER"))
+        assertTrue(hostile.contains("ret=OTHER"))
+    }
+}

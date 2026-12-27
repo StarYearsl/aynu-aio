@@ -41,13 +41,13 @@ import com.composables.icons.lucide.WashingMachine
 @Composable
 fun FloatingPillNavBar(
     currentTab: Int,
-    showElectricity: Boolean,
     onTabSelected: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
     val isDark = AppColors.isDark
-    val tabs = if (showElectricity) listOf(0, 1, 3, 2) else listOf(0, 1, 2)
+    // 「其他」页始终存在，不依赖电费开关状态。
+    val tabs = listOf(0, 1, 3, 2)
 
     Box(
         modifier = modifier
@@ -62,7 +62,7 @@ fun FloatingPillNavBar(
             border = BorderStroke(1.dp, if (isDark) Color(0x28FFFFFF) else Color(0x18000000)),
             shadowElevation = 10.dp,
             tonalElevation = 0.dp,
-            modifier = Modifier.width(if (showElectricity) 336.dp else 276.dp)
+            modifier = Modifier.width(336.dp)
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(4.dp)) {
                 val itemWidth = maxWidth / tabs.size
@@ -92,7 +92,7 @@ fun FloatingPillNavBar(
                         val (label, icon) = when (id) {
                             0 -> "洗衣" to Lucide.WashingMachine
                             1 -> "洗澡" to Lucide.ShowerHead
-                            3 -> "电费" to Lucide.Zap
+                            3 -> "其他" to Lucide.Zap
                             else -> "我的" to Lucide.User
                         }
                         NavBarTabItem(Modifier.weight(1f), label, icon, currentTab == id, isDark) {

@@ -22,11 +22,11 @@ internal fun ElectricityToggleCard(state: ElectricityState) {
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(Modifier.weight(1f)) {
-                Text("展示电费页", fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                Text("展示电费", fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
                     color = AppColors.TextPrimary)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    if (enabled) "显示电费页和教务账号" else "已隐藏，保留教务绑定",
+                    if (enabled) "在「其他」页显示电费模块和教务账号" else "已隐藏电费模块，保留教务绑定",
                     color = AppColors.TextSecondary, fontSize = 13.sp
                 )
             }

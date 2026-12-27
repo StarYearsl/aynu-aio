@@ -115,11 +115,18 @@ class MainViewModel : ViewModel() {
         private set
 
     internal val electricity = ElectricityState(viewModelScope)
+    private var pickupController: com.aynuaio.www.pickup.PickupIdentityController? = null
+
+    fun pickupIdentity(context: android.content.Context): com.aynuaio.www.pickup.PickupIdentityController {
+        return pickupController ?: com.aynuaio.www.pickup.PickupIdentityController(context.applicationContext)
+            .also { pickupController = it }
+    }
 
     override fun onCleared() {
         super.onCleared()
         stopKickWatch()
         sessionJob.cancel()
+        pickupController?.cleanup()
     }
 
     fun logout(clearUjing: Boolean = true) {

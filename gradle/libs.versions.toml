@@ -16,6 +16,7 @@ activityCompose = "1.8.2"
 securityCrypto = "1.1.0-alpha06"
 zxingEmbedded = "4.3.0"
 alipaySdk = "15.8.17"
+webKit = "1.13.0"
 lucideIcons = "1.1.0"
 
 [libraries]
@@ -45,6 +46,7 @@ androidx-lifecycle-viewmodel-compose = { group = "androidx.lifecycle", name = "l
 security-crypto = { group = "androidx.security", name = "security-crypto", version.ref = "securityCrypto" }
 zxing-android-embedded = { group = "com.journeyapps", name = "zxing-android-embedded", version.ref = "zxingEmbedded" }
 alipay-sdk = { group = "com.alipay.sdk", name = "alipaysdk-android", version.ref = "alipaySdk" }
+androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webKit" }
 lucide-icons = { group = "com.composables", name = "icons-lucide", version.ref = "lucideIcons" }
 
 [plugins]

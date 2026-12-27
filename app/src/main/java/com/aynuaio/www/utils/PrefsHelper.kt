@@ -244,6 +244,10 @@ object PrefsHelper {
     var electricityEnabled: Boolean get() = prefs.getBoolean("electricityEnabled", true)
         set(v) = prefs.edit().putBoolean("electricityEnabled", v).apply()
 
+    /** 取件身份码上次停留的平台：pdd（默认）/ taobao。 */
+    var pickupPlatform: String get() = prefs.getString("pickupPlatform", "pdd") ?: "pdd"
+        set(v) = prefs.edit().putString("pickupPlatform", v).apply()
+
     /**
      * 消费趋势卡片的视图状态（跨会话保留）。
      */

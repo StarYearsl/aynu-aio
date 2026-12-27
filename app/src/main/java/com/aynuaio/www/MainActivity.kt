@@ -26,7 +26,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aynuaio.www.api.NetworkModule
 import com.aynuaio.www.ui.FloatingPillNavBar
-import com.aynuaio.www.ui.ElectricityScreen
+import com.aynuaio.www.ui.OtherScreen
 import com.aynuaio.www.ui.LaundryScreen
 import com.aynuaio.www.ui.LaundryViewModel
 import com.aynuaio.www.ui.LinYuToast
@@ -47,12 +47,12 @@ import com.aynuaio.www.ui.theme.resolvePageAccent
 import com.aynuaio.www.utils.AppLogger
 import com.aynuaio.www.utils.PrefsHelper
 
-/** 一次「从外部跳进来」的请求：落到哪个 tab（0 洗衣 / 1 洗澡 / 3 电费 / 2 我的） */
+/** 一次「从外部跳进来」的请求：落到哪个 tab（0 洗衣 / 1 洗澡 / 3 其他 / 2 我的） */
 data class NavRequest(val tab: Int)
 
 class MainActivity : ComponentActivity() {
     companion object {
-        /** 从外部跳进来时要打开哪个底部 tab（0 洗衣 / 1 洗澡 / 3 电费 / 2 我的） */
+        /** 从外部跳进来时要打开哪个底部 tab（0 洗衣 / 1 洗澡 / 3 其他 / 2 我的） */
         const val EXTRA_TAB = "linyu_tab"
     }
 
@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity() {
 
             val initialTab = (navRequest.value?.tab ?: 0).coerceIn(0, 3)
             var currentTab by rememberSaveable { mutableStateOf(initialTab) }
-            // 记录上一次停留的功能页（0 洗衣 / 1 洗澡 / 3 电费），供「我的」页跟随主题色使用
+            // 记录上一次停留的功能页（0 洗衣 / 1 洗澡 / 3 其他），供「我的」页跟随主题色使用
             var lastServiceTab by rememberSaveable {
                 mutableStateOf(if (initialTab == 2) 0 else initialTab)
             }
@@ -95,16 +95,9 @@ class MainActivity : ComponentActivity() {
             val laundryViewModel: LaundryViewModel = viewModel()
 
             val electricity = mainViewModel.electricity
-            LaunchedEffect(electricity.enabled) {
-                if (!electricity.enabled) {
-                    if (currentTab == 3) currentTab = 0
-                    if (lastServiceTab == 3) lastServiceTab = 0
-                }
-            }
 
             fun selectTab(tab: Int) {
                 val target = tab.coerceIn(0, 3)
-                if (target == 3 && !electricity.enabled) return
                 if (target != 2) lastServiceTab = target
                 currentTab = target
             }
@@ -176,7 +169,11 @@ class MainActivity : ComponentActivity() {
                                     isLoggedIn = hasQzxyLogin,
                                     onRequestLogin = { showQzxyLoginDialog = true }
                                 )
-                                3 -> if (electricity.enabled) ElectricityScreen(electricity, activeTab == 3)
+                                3 -> OtherScreen(
+                                    electricity = electricity,
+                                    pickup = mainViewModel.pickupIdentity(applicationContext),
+                                    active = (activeTab == 3)
+                                )
                                 else -> UserScreen(
                                     phone = mainViewModel.phone,
                                     isLoggedIn = hasQzxyLogin,
@@ -193,7 +190,6 @@ class MainActivity : ComponentActivity() {
                         }
                         if (!(activeTab == 2 && userSettingsVisible)) {
                             FloatingPillNavBar(
-                                showElectricity = electricity.enabled,
                                 currentTab = activeTab,
                                 onTabSelected = { selectTab(it) },
                                 modifier = Modifier.align(Alignment.BottomCenter)

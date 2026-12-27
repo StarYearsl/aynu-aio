@@ -127,6 +127,7 @@ dependencies {
     implementation(libs.okhttp.logging)
     implementation(libs.security.crypto)
     implementation(libs.zxing.android.embedded)
+    implementation(libs.androidx.webkit)
     implementation(libs.alipay.sdk)
 
     testImplementation(libs.junit)
