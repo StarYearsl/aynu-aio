@@ -39,9 +39,10 @@ object UjingRepository {
     fun hasValidSession(now: Long = System.currentTimeMillis()): Boolean =
         currentSession(now) != null
 
-    fun saveSession(mobile: String, token: String, now: Long = System.currentTimeMillis()) {
-        PrefsHelper.saveUjingSession(mobile, token, now)
+    fun saveSession(mobile: String, token: String, now: Long = System.currentTimeMillis()): Boolean {
+        if (!PrefsHelper.saveUjingSession(mobile, token, now)) return false
         PrefsHelper.ujingOnboardingSkipped = false
+        return true
     }
 
     fun clearSession() {

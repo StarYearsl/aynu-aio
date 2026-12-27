@@ -19,19 +19,21 @@ object AuthRepository {
             )
             if (response.success && response.data != null) {
                 val data = response.data
+                val persisted = PrefsHelper.saveAuth(
+                    data.loginCode, data.userId.toString(),
+                    data.userAccount.accountId.toString(),
+                    data.userAccount.projectId.toString(), phone,
+                    data.userAccount.name
+                )
+                if (!persisted) {
+                    return Result.failure(Exception("本机加密存储不可用，无法保存登录状态，请清除应用数据后重试"))
+                }
                 NetworkModule.updateAuth(
                     loginCode = data.loginCode,
                     userId = data.userId.toString(),
                     accountId = data.userAccount.accountId.toString(),
                     projectId = data.userAccount.projectId.toString(),
                     telephone = phone
-                )
-                // 持久化
-                PrefsHelper.saveAuth(
-                    data.loginCode, data.userId.toString(),
-                    data.userAccount.accountId.toString(),
-                    data.userAccount.projectId.toString(), phone,
-                    data.userAccount.name
                 )
                 ProjectAuthRepository.refreshAccounts()
                 Result.success(data)
@@ -67,11 +69,14 @@ object AuthRepository {
             val response = NetworkModule.apiService.registerAndLoginSafe(phone, smsCode)
             if (response.success && response.data != null) {
                 val data = response.data
-                NetworkModule.updateAuth(data.loginCode, data.userId.toString(),
-                    data.userAccount.accountId.toString(), data.userAccount.projectId.toString(), phone)
-                PrefsHelper.saveAuth(data.loginCode, data.userId.toString(),
+                val persisted = PrefsHelper.saveAuth(data.loginCode, data.userId.toString(),
                     data.userAccount.accountId.toString(), data.userAccount.projectId.toString(), phone,
                     data.userAccount.name)
+                if (!persisted) {
+                    return Result.failure(Exception("本机加密存储不可用，无法保存登录状态，请清除应用数据后重试"))
+                }
+                NetworkModule.updateAuth(data.loginCode, data.userId.toString(),
+                    data.userAccount.accountId.toString(), data.userAccount.projectId.toString(), phone)
                 ProjectAuthRepository.refreshAccounts()
                 Result.success(data)
             } else {

@@ -316,7 +316,11 @@ class LoginViewModel : ViewModel() {
         viewModelScope.launch {
             try {
                 val token = withContext(Dispatchers.IO) { UjingApi.login(targetPhone, code) }
-                UjingRepository.saveSession(targetPhone, token)
+                val saved = withContext(Dispatchers.IO) { UjingRepository.saveSession(targetPhone, token) }
+                if (!saved) {
+                    ujingErrorMessage = "本机加密存储不可用，无法保存登录状态，请清除应用数据后重试"
+                    return@launch
+                }
                 ujingLoginSuccess = true
             } catch (e: Exception) {
                 ujingErrorMessage = UserFeedback.message(e.message, "U净登录失败，请重试")

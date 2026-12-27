@@ -372,15 +372,15 @@ private fun PlaintextStorageWarning() {
             Spacer(Modifier.width(10.dp))
             Column {
                 Text(
-                    "凭证未加密存储",
+                    "加密存储不可用",
                     color = AppColors.Danger,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "本机加密存储不可用，登录凭证目前以明文保存在本地文件里。" +
-                        "建议退出登录并清除应用数据后重试；若仍然如此，说明该设备不支持加密存储。",
+                    "本机加密存储不可用，已停止保存登录凭证与敏感数据，登录将会失败。" +
+                        "请退出登录并清除应用数据后重试；若仍然如此，说明该设备不支持加密存储。",
                     color = AppColors.TextSecondary,
                     fontSize = 13.sp,
                     lineHeight = 18.sp
