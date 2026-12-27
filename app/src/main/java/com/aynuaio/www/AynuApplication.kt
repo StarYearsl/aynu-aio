@@ -20,7 +20,8 @@ class AynuApplication : Application() {
             NetworkModule.restoreFromPrefs()
         }
         Thread {
-            runCatching { PddQrTempStore(this).cleanupStaleOnStartup() }
+            val cleaned = runCatching { PddQrTempStore(this).cleanupStaleOnStartup() }.getOrDefault(false)
+            if (!cleaned) AppLogger.w("临时取件二维码清理未完成，将在下次保存或启动时重试")
         }.start()
     }
 }

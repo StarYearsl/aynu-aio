@@ -35,6 +35,7 @@ import com.aynuaio.www.ui.LocalToastPageTitleCenter
 import com.aynuaio.www.ui.MainViewModel
 import com.aynuaio.www.ui.QzxyLoginDialog
 import com.aynuaio.www.ui.ScreenCenteredAlertDialog
+import com.aynuaio.www.ui.SensitiveScreenPolicy
 import com.aynuaio.www.ui.UserScreen
 import com.aynuaio.www.ui.WalletScreen
 import com.aynuaio.www.ui.theme.CircularRevealThemeHost
@@ -83,6 +84,7 @@ class MainActivity : ComponentActivity() {
 
             val initialTab = (navRequest.value?.tab ?: 0).coerceIn(0, 3)
             var currentTab by rememberSaveable { mutableStateOf(initialTab) }
+            var visibleTabs by remember { mutableStateOf(setOf(initialTab)) }
             // 记录上一次停留的功能页（0 洗衣 / 1 洗澡 / 3 其他），供「我的」页跟随主题色使用
             var lastServiceTab by rememberSaveable {
                 mutableStateOf(if (initialTab == 2) 0 else initialTab)
@@ -111,8 +113,9 @@ class MainActivity : ComponentActivity() {
 
             val pageAccent = resolvePageAccent(currentTab, lastServiceTab)
 
-            // 使用码（洗澡页）与取件码/取件登录（其他页）界面禁止截屏与最近任务预览。
-            val secureScreen = currentTab == 1 || currentTab == 3
+            // 使用码（洗澡页）与取件码/取件登录（其他页）界面禁止截屏与最近任务预览；
+            // 离场标签在过渡动画结束前仍可见，期间继续保留 FLAG_SECURE。
+            val secureScreen = SensitiveScreenPolicy.shouldProtect(visibleTabs, currentTab)
             DisposableEffect(secureScreen) {
                 if (secureScreen) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -170,7 +173,8 @@ class MainActivity : ComponentActivity() {
                         KeepAliveTabHost(
                             currentTab = activeTab,
                             lastServiceTab = lastServiceTab,
-                            tabTitleCenters = tabTitleCenters
+                            tabTitleCenters = tabTitleCenters,
+                            onVisibleTabsChanged = { tabs -> if (visibleTabs != tabs) visibleTabs = tabs }
                         ) { tab ->
                             when (tab) {
                                 0 -> LaundryScreen(
@@ -332,6 +336,7 @@ private fun KeepAliveTabHost(
     currentTab: Int,
     lastServiceTab: Int,
     tabTitleCenters: MutableMap<Int, Float>,
+    onVisibleTabsChanged: (Set<Int>) -> Unit,
     content: @Composable (Int) -> Unit
 ) {
     val mountedTabs = remember { mutableStateMapOf<Int, Boolean>() }
@@ -339,6 +344,14 @@ private fun KeepAliveTabHost(
     var settledTab by remember { mutableIntStateOf(currentTab) }
     var leavingTab by remember { mutableIntStateOf(-1) }
     val progress = remember { Animatable(1f) }
+
+    val visibleTabs = remember(settledTab, leavingTab) {
+        buildSet {
+            add(settledTab)
+            if (leavingTab >= 0) add(leavingTab)
+        }
+    }
+    LaunchedEffect(visibleTabs) { onVisibleTabsChanged(visibleTabs) }
 
     LaunchedEffect(currentTab) {
         if (mountedTabs[currentTab] != true) {
