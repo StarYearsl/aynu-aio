@@ -11,9 +11,9 @@ class UserReleaseNotesTest {
     ).first { it.isFile }.readText(Charsets.UTF_8)
 
     @Test fun bundledChangelogContainsReleaseMarkdown() {
-        val note = UserReleaseNotes.parse(document()).single { it.version == "v26.12.31" }
+        val note = UserReleaseNotes.parse(document()).single { it.version == "v26.12.32" }
         assertTrue(note.items.isNotEmpty())
-        assertTrue(note.markdown.contains("**宿舍电费**"))
+        assertTrue(note.markdown.contains("**「其他」页取件码**"))
     }
 
     @Test fun noSemanticKeywordFilter() {
