@@ -875,9 +875,6 @@ private fun LogCard(isLoggedIn: Boolean, onOpen: () -> Unit) {
 }
 
 
-/** 默认列出三个版本，其余历史按需展开。 */
-private const val RECENT_RELEASE_COUNT = 3
-
 // ── 应用信息 / 软件更新 ──
 @Composable
 private fun UpdateCard() {
@@ -890,8 +887,6 @@ private fun UpdateCard() {
     var checking by remember { mutableStateOf(false) }
     var checkedOnce by remember { mutableStateOf(UserPageCache.latestReleaseFetched) }
     var expandedTag by remember { mutableStateOf<String?>(null) }
-    // 更新日志默认只列最近几个版本，其余折叠（见 ③ 处）
-    var showAllReleases by remember { mutableStateOf(false) }
 
     val currentVersion = ApkUpdater.currentVersion
     val latestTag = latestRelease?.tagName
@@ -955,37 +950,23 @@ private fun UpdateCard() {
             val notes = latestRelease?.takeIf { entry ->
                 entry.body.isNotBlank() && releaseNotes.none { it.version == entry.tagName }
             }?.let { listOf(UserReleaseNote(it.tagName, it.publishedAt, emptyList(), it.body)) + releaseNotes } ?: releaseNotes
-            if (notes.isNotEmpty()) {
+            // 只显示最新一版更新日志，旧版本日志不再铺在卡片里。
+            val latestNote = notes.firstOrNull()
+            if (latestNote != null) {
                 Spacer(Modifier.height(14.dp))
                 HorizontalDivider(color = AppColors.Border)
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("更新日志", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                         color = AppColors.TextPrimary)
-                    if (notes.size > RECENT_RELEASE_COUNT) {
-                        Text(
-                            if (showAllReleases) "收起" else "展开全部",
-                            modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                                .clickable(interactionSource = null, indication = null, role = Role.Button) {
-                                    showAllReleases = !showAllReleases
-                                }
-                                .padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
-                            color = AppColors.Accent, fontSize = 12.sp
-                        )
-                    }
                 }
                 Spacer(Modifier.height(2.dp))
-                // 默认只列最近几个版本。全部铺开会把卡片拉得很长，
-                // 「检查更新」按钮被顶到屏幕外，想更新的人还得先划过一堆旧日志。
-                val shown = if (showAllReleases) notes else notes.take(RECENT_RELEASE_COUNT)
-                shown.forEach { r ->
-                    ReleaseRow(
-                        release = r,
-                        isCurrent = r.version.removePrefix("v") == currentVersion.removePrefix("v"),
-                        expanded = expandedTag == r.version,
-                        onToggle = { expandedTag = if (expandedTag == r.version) null else r.version }
-                    )
-                }
+                ReleaseRow(
+                    release = latestNote,
+                    isCurrent = latestNote.version.removePrefix("v") == currentVersion.removePrefix("v"),
+                    expanded = expandedTag == latestNote.version,
+                    onToggle = { expandedTag = if (expandedTag == latestNote.version) null else latestNote.version }
+                )
             }
 
             // ④ 检查更新按钮
