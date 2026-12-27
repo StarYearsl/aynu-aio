@@ -72,10 +72,11 @@
 - `app/src/main/assets/pickup/pdd-auth-observer.js`（本仓库新增：只读观察官方登录页/验证页自身 ticket 成功布尔状态，不读取/发送/重放请求）
 - `app/src/main/java/com/aynuaio/www/pickup/PddAuthRecoveryPolicy.kt`（返回前台/跳转/失败阶段脱敏策略）
 - `app/src/main/java/com/aynuaio/www/pickup/PddPresentationPolicy.kt`、`PddFullscreenHost.kt`（r3/r4：全屏呈现规则与复用同一 WebView 的原生全屏宿主）
+- `app/src/main/java/com/aynuaio/www/pickup/PickupRecoveryPolicy.kt`（r4 验收修复：曾出码提示的自动恢复/失效清理规则）
 - `app/src/main/java/com/aynuaio/www/ui/PickupSharedComponents.kt`（r4：淘宝/拼多多共用的 Compose 原生卡片状态行、加载行、操作栏与全屏返回栏）
 - `app/src/main/assets/licenses/HandyCode-LICENSE.txt`、`Apache-2.0.txt`
 - `licenses/HandyCode-LICENSE.txt`、`Apache-2.0.txt`
-- `app/src/test/java/com/aynuaio/www/pickup/` 下 8 个测试类（43 个新用例）
+- `app/src/test/java/com/aynuaio/www/pickup/` 下 9 个测试类（51 个新用例）
 - `THIRD_PARTY_NOTICES.md`、`docs/pickup-identity-delivery.md`
 
 ## 4. 构建与测试证据（2026-12-27，本机）
@@ -85,7 +86,7 @@
 BUILD SUCCESSFUL
 ```
 
-- **全量 JVM 单元测试**：`191 tests, 0 failures, 0 errors`（结果 XML：`app/build/test-results/testDebugUnitTest/`）。其中新增 `/pickup` 测试 43 项：
+- **全量 JVM 单元测试**：`199 tests, 0 failures, 0 errors`（结果 XML：`app/build/test-results/testDebugUnitTest/`）。其中新增 `/pickup` 测试 51 项：
   - `IdentityCodePolicyTest` 6 项：严格 CS10（`CS10` + 16 位 = 20 位，与原型 `CS`+18 位一致；旧 18 位假设被拒绝）、秒/毫秒/Unix 时间戳到期解析与上限、过期/未知值拒绝、ret 白名单、倒计时格式、日志脱敏。
   - `IdentityUrlPolicyTest` 6 项：淘宝登录域/HTTP 升级/危险 scheme/伪造域/用户信息；拼多多仅精确 `m.pinduoduo.net` HTTPS；官方 deep link 精确匹配；仅拦截官方公开 CDN 路径；safeLocation 只保留协议+主机；两平台退出站点互不交叉。
   - `TaobaoIdentityProviderTest` 9 项：合成 20 位 CS10 fixture 验证路线 2 请求 URL/签名/请求头/Cookie、token 变化才单次重试、无 Cookie 不发网络请求、CS80/CS20/旧 18 位/21 位明确拒绝且拒绝结果与日志不记录码值、缺期限/过期/未绑手机号、验证/风控/5xx/网络/畸形响应分类、Cookie 解析与 MD5。
@@ -94,12 +95,13 @@ BUILD SUCCESSFUL
   - `PddBundleAdapterTest` 1 项：合成官方组件锚点可局部适配；锚点歧义/变化/已适配/无关 chunk 时 fail-closed。
   - `PddAuthRecoverySequenceTest` 7 项：合成状态序列回归——复现 `WAITING_CONFIRMATION → QR_TEMP_SAVED → 11/13s → LOADING_IDENTITY → 655/735ms → NEED_LOGIN` 旧时序并断言返回前台保持登录页、不重载入口、不回到 NEED_LOGIN；官方 ticket 成功仅进入身份页一次；验证页返回不重载；首页跳转最多一次且二次停止不成环；失败提示按阶段脱敏不含 URL 参数/令牌/码值。
   - `PddPresentationPolicyTest` 8 项：r3/r4 全屏呈现状态回归——验证页自动全屏、出码自动回卡片、手动收起后重复验证状态不强制重开而新验证周期重新自动全屏、扫码入口点击仅对活动拼多多生效、手动全屏/收起不要求重载 WebView、离开平台复位、未登录/验证/加载等卡片不暴露内嵌网页且扫码登录动作固定打开全屏、仅 READY 卡片启用紧凑条码适配区且全屏不启用。
+  - `PickupRecoveryPolicyTest` 8 项：r4 验收修复的合成恢复/过期序列——首次未授权不自动加载；持久化曾出码提示在杀进程重开时仅触发一次官方页尝试且绝不把提示当已登录、不自动开二维码/全屏；官方跳回登录页清提示并不再循环；显式退出清提示；代码过期保留提示、重进尝试一次；网络/服务/SSL 失败保留提示且新一轮重试可再次尝试；授权失效后重新登录 READY 恢复提示；全屏/退出中/验证等待等状态不自动重载；切页/切平台重进重置单次守卫。
 - **JS 语法检查**：`node --check` 通过全部 6 个 `app/src/main/assets/pickup/*.js`。
-- **可安装测试 APK（第 4 版 r4，统一淘宝/拼多多共享原生卡片与全屏返回栏，同一签名、独立文件名）**：
+- **可安装测试 APK（第 4 版 r4，统一淘宝/拼多多共享原生卡片与全屏返回栏，含验收恢复修复；同一签名、独立文件名；替换未交付的 r4 文件）**：
   - 路径：`app/build/aynu-aio-26.12.31-pickup-identity-test-r4.apk`（r3 及更早 APK 已被本版取代）
   - 原始构建产物：`app/build/outputs/apk/release/app-release.apk`
   - 包名 `com.aynuaio.www`，`versionCode=261231`，`versionName=26.12.31`，minSdk 26 / targetSdk 36，大小 2,231,959 字节
-  - SHA-256：`7C44A3840CFCAD385F9769D5ADE279DD1BECBE59C32E52C28697B9209B8B624D`
+  - SHA-256：`DBE213D5788EEB25201C759F557543132549FFAD76FF62CE68FF37713D6FB175`
   - 签名：APK Signature Scheme v2 验证通过，证书 DN `CN=AYNU, OU=Dev, O=AYNU, L=Anyang, ST=Henan, C=CN`，证书 SHA-256 `7be933a56d7df985add3796b2d9289336a7c48ad8cac7ba72581e6dc606817d8`，与已有 `app/build/check-261231.apk` 相同（同包名/同证书，可覆盖安装）。
 - **说明**：本机 `PATH` 中存在一个带引号的异常项，Gradle Test Executor 启动测试 JVM 时会被 `java.library.path` 参数影响；测试运行前在命令行清理了该环境项（未修改仓库或系统配置）。本机无 emulator 可执行文件、无 system image、`adb devices` 为空，因此未运行 UI 自动化/WebView 真机/模拟器验收。
 
@@ -222,10 +224,23 @@ BUILD SUCCESSFUL
 - 新增/更新 `PddPresentationPolicyTest` 至 8 项（新增：未登录/验证等卡片不暴露内嵌网页、登录动作必开全屏；紧凑适配模式仅在 READY 卡片启用且全屏关闭）。
 - 全量 JVM 单测：`191 tests, 0 failures, 0 errors`；`node --check` 6 个 JS 资源通过；`:app:testDebugUnitTest :app:assembleRelease` 成功。
 - **r4 APK**：`app/build/aynu-aio-26.12.31-pickup-identity-test-r4.apk`
-  - 大小 2,231,959 字节；SHA-256 `7C44A3840CFCAD385F9769D5ADE279DD1BECBE59C32E52C28697B9209B8B624D`
+  - 大小 2,231,959 字节；SHA-256 `DBE213D5788EEB25201C759F557543132549FFAD76FF62CE68FF37713D6FB175`
   - 包名 `com.aynuaio.www`、`versionCode=261231`、`versionName=26.12.31`、minSdk 26 / targetSdk 36；v2 签名验证通过，证书 SHA-256 `7be933a56d7df985add3796b2d9289336a7c48ad8cac7ba72581e6dc606817d8`（同签名可覆盖安装）。
 
 ### 10.4 待真机验证与限制
 
 - 待真机验证：拼多多卡片在未登录/验证页收起时完全不露网页且不提前加载官方页面；点「扫码登录」直接全屏并自动出现官方二维码弹窗（若官方脚本结构变化未能自动弹出，应能在全屏官方登录页手动点「扫码登录」）；验证页全屏完整可操作，收起后卡片显示「继续验证」，重开保留验证输入/页面不重载；出码后卡片只显示官方条码可见区、无重复标题/菜单/按钮/提示；「放大」全屏显示同一官方 WebView 的原官方身份码卡（含官方标题/刷新/提示），返回仍是同一卡片；`DEGRADED` 时「全屏查看」可看原官方页面；淘宝卡片/登录/放大/条码与电费页回归正常。
 - 限制：拼多多紧凑卡片依赖 `pdd-layout` 生成的官方 DOM 类名（`.hc-pdd-heading`/`.hc-pdd-code`/`.hc-pdd-barcode` 等）及 116px 可见区高度；官方页面改版导致结构变化时可能裁切或不适配，此时通过 `DEGRADED`/状态行「全屏」/「放大」查看完整官方页面或使用官方 App；不伪造倒计时。全屏顶部 ComposeView 的主题固定为浅色以匹配官方白色页面；本机无法在此环境验证 WebView 在 0 高度收起时后台计时器细节，真机需重点复验「收起验证页后继续完成验证」。
+
+### 10.5 验收修复（r4 重构建）：曾出码恢复与 0 高度死锁
+
+- **验收问题**：`PickupIdentitySection.kt` 原先仅在 `fullscreen || showInlineWeb` 时调用 `startInitial()`；杀进程重开或切换平台/页面后，已有有效授权的用户卡片处于 `IDLE`、`showInlineWeb=false`，不会尝试加载官方入口，从而可能一直只看到「扫码登录」，破坏快速出码；同时隐藏/0 高度 WebView 的条码可见性检查依赖视口尺寸，存在 0 高度死锁风险。
+- **修复**：
+  - `PrefsHelper.pddPickupEverReady` 仅持久化一个非敏感布尔值「曾出码」（不存在码值/账号/凭据）：只在官方页面实际显示身份码（`READY`）时置 `true`；官方页面明确回到登录页（`NEED_LOGIN`，表明会话失效）或用户显式退出拼多多登录时清为 `false`；代码过期/网络/服务/SSL 失败不清除（便于重试/恢复）。清理/失败不会把提示当作已登录。
+  - 新增 `PickupRecoveryPolicy`：仅在活跃卡片进入（`active`）、非全屏、非退出中、本轮尚未尝试且处于 `IDLE/EXPIRED/NETWORK_ERROR/SERVICE_UNAVAILABLE/SSL_ERROR/DEGRADED` 时，若提示为真则允许**一次**后台尝试；`PddIdentityWebView.autoRecoverOfficialPage()` 只执行 `startInitial()` 或 `reloadEntry()` 加载官方入口，不自动全屏、不自动调用 `openLoginQr()`/弹二维码、不自动登录；首次从未出码（提示为 false）仍完全不加载官方页，卡片只显示「扫码登录」。
+  - `READY` 后提示置真；杀进程重开、切换淘宝/拼多多、切 tab 后重进活跃卡片（非全屏）自动尝试官方页一次：会话仍有效则官方入口直接显示身份码 → `READY` 紧凑卡片；会话失效则官方 302 到登录页 → `NEED_LOGIN` 清提示并回到「扫码登录」按钮，不自动扫码或弹登录。切换到其他 tab 时重置单次守卫。
+  - 网络/服务/SSL/身份码过期重试：提示保留；卡片显示失败阶段与「重试」「全屏」；用户点「重试」时，曾出码设备（提示真）创建新 generation 后在活跃卡片后台自动尝试一次；从未出码设备则打开全屏官方页由用户手动操作，不自动弹出二维码。`DEGRADED` 主按钮「全屏查看」复用同一官方 WebView，保留「重试」。
+  - 0 高度死锁：原生显式调用 `setHiddenForRecovery(true/false)`，隐藏期间 `VISIBILITY_SCRIPT` 使用非严格 DOM 检查（仅校验官方条码图片已加载、祖先样式可见，不要求视口尺寸/命中测试）；恢复可见后恢复严格视口检查，避免 0 高度视口下永远检测不到官方条码而空白/超时。切换平台/标签后重新进入活跃卡片会重新触发恢复尝试或明确的「扫码登录」按钮，不会空白。
+- **合成回归**：新增 `PickupRecoveryPolicyTest`（8 项），覆盖首次未授权不加载、杀进程重开提示仅触发一次且不认定已登录、登录页回跳清提示、显式退出清提示、过期保留与重进尝试、网络/服务/SSL 失败可重试且不重复轰炸、重新登录 READY 恢复提示、非活跃/全屏/退出/验证等待状态不自动尝试。
+- **最终测试与 r4 APK**：`199 tests, 0 failures, 0 errors`；`node --check` 6 个 JS 资源通过；`:app:testDebugUnitTest :app:assembleRelease` 成功；r4 APK（覆盖未交付的旧 r4 文件）大小 2,231,959 字节，SHA-256 `DBE213D5788EEB25201C759F557543132549FFAD76FF62CE68FF37713D6FB175`，v2 签名与证书校验同前。
+- **待真机验证**：已授权设备杀进程重开后进入拼多多应自动后台尝试并快速显示身份码卡片（若会话已失效应只显示「扫码登录」且不自动全屏/弹二维码）；切换淘宝再切回拼多多、切 tab 返回应同样恢复；断开网络后应显示阶段失败与「重试」，恢复网络重试可再次出码；显式退出后再进入不再自动尝试；从未出码设备冷启动/切换后不应提前加载官方页面。0 高度隐藏下的官方页面行为、WebView 计时器及真实会话失效判定需真机复验。

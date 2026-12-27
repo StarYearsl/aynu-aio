@@ -97,6 +97,8 @@ class PickupIdentityController(
         private set
     var pddFullscreen by mutableStateOf(false)
         private set
+    var pddEverReadyHint by mutableStateOf(PrefsHelper.pddPickupEverReady)
+        private set
     var toast by mutableStateOf<String?>(null)
 
     private var taobaoActive = false
@@ -285,6 +287,11 @@ class PickupIdentityController(
         if (previous != stage) log("PDD", stage.name, 0, null, 0L, stage == PddStage.READY)
         pdd = PddUiState(stage = stage, message = message, generation = generation)
         pddFullscreen = PddPresentationPolicy.onStageChanged(previous, stage, pddFullscreen)
+        val nextHint = PickupRecoveryPolicy.hintAfterStage(stage, pddEverReadyHint)
+        if (nextHint != pddEverReadyHint) {
+            pddEverReadyHint = nextHint
+            PrefsHelper.pddPickupEverReady = nextHint
+        }
     }
 
     fun requestPddFullscreen() {
@@ -393,6 +400,8 @@ class PickupIdentityController(
         if (pddLoggingOut) return
         pddGeneration++
         pddFullscreen = PddPresentationPolicy.onPlatformLeft()
+        pddEverReadyHint = PickupRecoveryPolicy.hintAfterLogout()
+        PrefsHelper.pddPickupEverReady = pddEverReadyHint
         pddLoggingOut = true
         awaitingPddExternalReturn = false
         scope.launch(Dispatchers.IO) { qrTempStore.delete() }

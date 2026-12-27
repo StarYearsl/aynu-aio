@@ -58,6 +58,7 @@ import com.aynuaio.www.pickup.PddPresentationPolicy
 import com.aynuaio.www.pickup.PddStage
 import com.aynuaio.www.pickup.PickupIdentityController
 import com.aynuaio.www.pickup.PickupIdentityPolicy
+import com.aynuaio.www.pickup.PickupRecoveryPolicy
 import com.aynuaio.www.pickup.PickupPlatform
 import com.aynuaio.www.pickup.TaobaoLoginWebView
 import com.aynuaio.www.pickup.TaobaoStage
@@ -551,6 +552,10 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
             key(controller.pddGeneration) {
                 val initialStarted = remember { booleanArrayOf(false) }
                 val foregroundSeen = remember { booleanArrayOf(false) }
+                val autoAttempted = remember { booleanArrayOf(false) }
+                LaunchedEffect(active, controller.pddGeneration) {
+                    if (!active) autoAttempted[0] = false
+                }
                 AndroidView(
                     modifier = Modifier.fillMaxWidth()
                         .height(if (showInlineWeb) 124.dp else 0.dp)
@@ -607,6 +612,7 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                                 )
                             )
                             webHolder[0] = web
+                            web.setHiddenForRecovery(!fullscreen && !showInlineWeb)
                             web.setCompactCardMode(PddPresentationPolicy.compactCardMode(stage, fullscreen))
                             web.setOnTouchListener { v, event ->
                                 when (event.action) {
@@ -650,11 +656,26 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                     } else {
                         host.hideTo(inline)
                     }
+                    web.setHiddenForRecovery(!fullscreen && !showInlineWeb)
                     if ((fullscreen || showInlineWeb) && !initialStarted[0]) {
                         initialStarted[0] = true
                         web.startInitial()
                     }
                     web.setCompactCardMode(PddPresentationPolicy.compactCardMode(stage, fullscreen))
+                    // Previously-ready device: try the official entry page once per active card
+                    // entry (process restart / tab / platform switch). Never assumes login and
+                    // never opens the QR popup or full-screen login automatically.
+                    if (active && PickupRecoveryPolicy.shouldAutoAttemptOnActiveEntry(
+                            hint = controller.pddEverReadyHint,
+                            stage = stage,
+                            fullscreen = fullscreen,
+                            loggingOut = loggingOut,
+                            attemptedThisEntry = autoAttempted[0]
+                        )
+                    ) {
+                        autoAttempted[0] = true
+                        web.autoRecoverOfficialPage()
+                    }
                 }
             }
             if (showInlineWeb) {
@@ -673,8 +694,13 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                         if (web == null) controller.retryPdd() else web.refreshFromNative()
                     },
                     onRetry = {
+                        val hadAuthorizedHint = controller.pddEverReadyHint
                         controller.retryPdd()
                         if (controller.pddFullscreen) controller.collapsePddFullscreen()
+                        // Previously-ready devices recover via the hidden one-shot official page
+                        // attempt on the new generation; first-time users retry in full-screen
+                        // without automatically opening the QR popup.
+                        if (!hadAuthorizedHint) controller.requestPddFullscreen()
                     },
                     onOfficialApp = controller::openPddIdentityApp,
                     onLogout = { confirmLogout = true }

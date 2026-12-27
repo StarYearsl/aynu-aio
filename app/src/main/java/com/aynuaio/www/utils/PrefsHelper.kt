@@ -249,6 +249,13 @@ object PrefsHelper {
         set(v) = prefs.edit().putString("pickupPlatform", v).apply()
 
     /**
+     * 拼多多「曾出码」非敏感提示（仅布尔值，不含码值/账号/凭据）。
+     * 只用于重进活跃卡片时在后台尝试加载一次官方入口，绝不代表已登录。
+     */
+    var pddPickupEverReady: Boolean get() = prefs.getBoolean("pddPickupEverReady", false)
+        set(v) = prefs.edit().putBoolean("pddPickupEverReady", v).apply()
+
+    /**
      * 消费趋势卡片的视图状态（跨会话保留）。
      */
     var trendRange: String get() = prefs.getString("trendRange", "LAST_7_DAYS") ?: "LAST_7_DAYS"

@@ -67,6 +67,7 @@ class PddIdentityWebView(
     private var authSettledHandled = false
     private var pendingAuthNavigate = false
     private var compactCardMode = false
+    private var hiddenForRecovery = false
     private var autoOpenQrPending = false
     private var qrOpenAttempts = 0
     private val handler = Handler(Looper.getMainLooper())
@@ -416,6 +417,16 @@ class PddIdentityWebView(
         loadEntry()
     }
 
+    /**
+     * Background recovery attempt for a device that previously produced an official code.
+     * It only loads the official entry page once in the existing hidden WebView; it never
+     * opens the QR popup, never enters full-screen and never treats the hint as login.
+     */
+    fun autoRecoverOfficialPage() {
+        if (destroyed) return
+        if (!initialStarted) startInitial() else reloadEntry()
+    }
+
     private fun handleNavigation(view: WebView, raw: String, gesture: Boolean): Boolean {
         if (raw == "https://handycode.invalid/actions/logout") return true
         if (IdentityUrlPolicy.isOfficialPddAppLink(raw)) {
@@ -450,6 +461,14 @@ class PddIdentityWebView(
     private fun injectLoginScript() {
         if (loginScript.isEmpty() || destroyed) return
         evaluateJavascript(loginScript, null)
+    }
+
+    /**
+     * When the same WebView is hidden at height 0 for background recovery/refresh, check the
+     * official DOM/barcode directly (no viewport size requirement) to avoid a 0-height deadlock.
+     */
+    fun setHiddenForRecovery(hidden: Boolean) {
+        hiddenForRecovery = hidden
     }
 
     /** Toggle the card-only compact barcode viewport inside the official page. */
@@ -592,7 +611,8 @@ class PddIdentityWebView(
 
     private fun checkCodeVisible() {
         if (destroyed || !isPddIdentityUrl(url)) return
-        evaluateJavascript(VISIBILITY_SCRIPT) { raw ->
+        val strict = if (hiddenForRecovery) "false" else "true"
+        evaluateJavascript("(function(){try{return (" + VISIBILITY_SCRIPT + ")(" + strict + ");}catch(e){return false;}})()") { raw ->
             if (destroyed || !isPddIdentityUrl(url)) return@evaluateJavascript
             val visible = raw == "true"
             handleCodeVisibility(visible)
@@ -821,23 +841,22 @@ class PddIdentityWebView(
         /**
          * Boolean-only visibility check of the official projected barcode/QR image.
          * No code value, image data or page content crosses into native code.
+         * strict=true checks viewport hit-testing (visible WebView); strict=false is used only
+         * while the same WebView is hidden at height 0 for background recovery/refresh.
          */
         const val VISIBILITY_SCRIPT =
-            "(function(){var root=document.getElementById('hc-pdd-identity');if(!root)return false;" +
+            "function(strict){var root=document.getElementById('hc-pdd-identity');if(!root)return false;" +
                 "var codes=root.querySelectorAll('.hc-pdd-barcode,.hc-pdd-qr');" +
                 "return Array.prototype.some.call(codes,function(n){" +
                 "if(n.tagName==='IMG'&&(!n.complete||!n.naturalWidth))return false;" +
                 "for(var p=n;p;p=p.parentElement){var s=getComputedStyle(p);" +
                 "if(s.display==='none'||s.visibility!=='visible'||Number(s.opacity)===0)return false;}" +
+                "if(!strict)return true;" +
                 "var r=n.getBoundingClientRect();if(r.width<=40||r.height<=20)return false;" +
-                // While the same WebView is briefly hidden for a card refresh (height 0),
-                // verify the official DOM/barcode is loaded instead of requiring a viewport.
-                "if(innerWidth>0&&innerHeight>0){" +
                 "if(r.bottom<=0||r.top>=innerHeight)return false;" +
                 "var cx=Math.max(0,Math.min(innerWidth-1,r.left+r.width/2));" +
                 "var cy=Math.max(0,Math.min(innerHeight-1,r.top+r.height/2));" +
                 "var top=document.elementFromPoint(cx,cy);" +
-                "if(!(top&&(top===n||n.contains(top)||root.contains(top))))return false;}" +
-                "return true;})();})()"
+                "return !!(top&&(top===n||n.contains(top)||root.contains(top)));});}"
     }
 }
