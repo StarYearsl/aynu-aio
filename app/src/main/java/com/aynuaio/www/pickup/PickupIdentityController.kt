@@ -419,8 +419,36 @@ class PickupIdentityController(
         }
     }
 
+    fun onAppLogout() {
+        pddGeneration++
+        pddLoggingOut = false
+        pddFullscreen = false
+        pddEverReadyHint = PickupRecoveryPolicy.hintAfterLogout()
+        PrefsHelper.pddPickupEverReady = pddEverReadyHint
+        awaitingPddExternalReturn = false
+        pdd = PddUiState(stage = PddStage.IDLE, message = null, generation = pddGeneration)
+        taobaoSession++
+        cancelTaobaoRequest()
+        taobaoLoginOpen = false
+        taobaoAutoBlocked = true
+        taobao = TaobaoUiState(stage = TaobaoStage.IDLE, message = null, sessionGeneration = taobaoSession)
+        qrCleanupJob?.cancel()
+        qrCleanupJob = null
+        scope.launch(Dispatchers.IO) { qrTempStore.delete() }
+        val sites = (IdentityUrlPolicy.pddLogoutSites() + IdentityUrlPolicy.taobaoLogoutSites()).distinct()
+        if (!SiteDataCleaner.isSupported()) {
+            toast = "当前系统 WebView 不支持单站点退出，请手动退出取件平台"
+            return
+        }
+        SiteDataCleaner.clearSites(sites) { ok ->
+            if (!ok) toast = "取件平台登录状态清除失败，请手动退出"
+        }
+    }
+
     fun cleanup() {
         pddFullscreen = false
+        qrCleanupJob?.cancel()
+        qrCleanupJob = null
         qrTempStore.delete()
         cancelTaobaoRequest()
         scope.coroutineContext[Job]?.cancel()

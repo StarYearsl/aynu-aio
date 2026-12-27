@@ -257,11 +257,11 @@ class MainActivity : ComponentActivity() {
                         ScreenCenteredAlertDialog(
                             onDismissRequest = { showLogoutConfirm = false },
                             title = { Text("确认退出") },
-                            text = { Text("确定退出登录？（常用洗衣机列表将被保留）") },
+                            text = { Text("确定退出登录？将清除记住的密码与取件平台登录状态（常用洗衣机列表将被保留）") },
                             confirmButton = {
                                 TextButton(onClick = {
                                     showLogoutConfirm = false
-                                    mainViewModel.logout()
+                                    mainViewModel.logout(context = this@MainActivity)
                                     laundryViewModel.onAppLogout()
                                     editingCards = false
                                     hasQzxyLogin = false

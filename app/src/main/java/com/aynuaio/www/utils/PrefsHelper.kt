@@ -260,6 +260,8 @@ object PrefsHelper {
                 .filter { it.startsWith("billCache_") }
                 .forEach { editor.remove(it) }
             editor.apply()
+            runCatching { encryptedPrefs?.edit()?.remove(SAVED_PASSWORD_LOGIN)?.commit() }
+            runCatching { uiPrefs.edit().remove("pddPickupEverReady").apply() }
         } catch (_: Exception) {
             // 兜底：即使加密存储清理异常也不崩溃，登录态由内存态管理
         }

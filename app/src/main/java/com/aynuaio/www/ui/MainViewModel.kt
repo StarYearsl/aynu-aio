@@ -130,10 +130,15 @@ class MainViewModel : ViewModel() {
         pickupController?.cleanup()
     }
 
-    fun logout(clearUjing: Boolean = true) {
+    fun logout(clearUjing: Boolean = true, context: android.content.Context? = null) {
         stopKickWatch()
         sessionJob.cancel()
         sessionJob = SupervisorJob(viewModelScope.coroutineContext[Job])
+        if (clearUjing) {
+            // 应用级退出同时清除取件平台 WebView 会话与临时二维码；挤号只清趣智时不动取件会话。
+            val pickup = context?.let { pickupIdentity(it) } ?: pickupController
+            pickup?.onAppLogout()
+        }
 
         toastMessage = null
         kickedOut = false

@@ -16,12 +16,18 @@ import org.junit.Test
 class ParityPrefsTest {
     private val values = mutableMapOf<String, Any?>()
     private val field = PrefsHelper.javaClass.getDeclaredField("prefs").apply { isAccessible = true }
+    private val uiField = PrefsHelper.javaClass.getDeclaredField("uiPrefs").apply { isAccessible = true }
+    private val encryptedField = PrefsHelper.javaClass.getDeclaredField("encryptedPrefs").apply { isAccessible = true }
     private val fallbackField = PrefsHelper.javaClass.getDeclaredField("usingPlaintextFallback").apply { isAccessible = true }
     private var previous: Any? = null
+    private var previousUi: Any? = null
+    private var previousEncrypted: Any? = null
     private var previousFallback: Boolean = false
 
     @Before fun setUp() {
         previous = field.get(PrefsHelper)
+        previousUi = uiField.get(PrefsHelper)
+        previousEncrypted = encryptedField.get(PrefsHelper)
         previousFallback = fallbackField.getBoolean(PrefsHelper)
         values.clear()
         val editor = Proxy.newProxyInstance(SharedPreferences.Editor::class.java.classLoader,
@@ -45,10 +51,14 @@ class ParityPrefsTest {
             }
         }
         field.set(PrefsHelper, prefs)
+        uiField.set(PrefsHelper, prefs)
+        encryptedField.set(PrefsHelper, prefs)
     }
 
     @After fun tearDown() {
         field.set(PrefsHelper, previous)
+        uiField.set(PrefsHelper, previousUi)
+        encryptedField.set(PrefsHelper, previousEncrypted)
         fallbackField.setBoolean(PrefsHelper, previousFallback)
     }
 
@@ -106,5 +116,23 @@ class ParityPrefsTest {
         )
         assertFalse(migrated.containsKey("themeMode"))
         assertFalse(migrated.containsKey("pddPickupEverReady"))
+    }
+
+    @Test fun `logout clears remembered password and pickup hint but keeps saved devices and quota`() {
+        values["loginCode"] = "lc"
+        values["savedPasswordLogin"] = "{\"phone\":\"13800138000\",\"password\":\"pw\"}"
+        PrefsHelper.pddPickupEverReady = true
+        PrefsHelper.ujingSavedDevicesJson = "[{\"name\":\"washer\"}]"
+        PrefsHelper.accountId = "account-a"
+        PrefsHelper.projectId = "school-a"
+        PrefsHelper.saveUseCodeQuota("school-a:account-a", UseCodeQuota(0, "2026-12-28"))
+
+        PrefsHelper.clear()
+
+        assertFalse(values.containsKey("loginCode"))
+        assertFalse(values.containsKey("savedPasswordLogin"))
+        assertFalse(values.containsKey("pddPickupEverReady"))
+        assertEquals("[{\"name\":\"washer\"}]", values["ujingSavedDevicesJson"])
+        assertTrue(values.keys.any { it.startsWith("useCodeQuota_") })
     }
 }
