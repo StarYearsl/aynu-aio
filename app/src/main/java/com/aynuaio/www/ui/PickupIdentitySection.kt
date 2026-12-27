@@ -593,7 +593,7 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                             initialStarted[0] = true
                             web.startInitial()
                         } else if (web != null && foregroundSeen[0]) {
-                            web.onForegroundResumed(forceEntryReload = true)
+                            web.onForegroundResumed()
                         }
                         foregroundSeen[0] = true
                     } else {

@@ -20,7 +20,7 @@
 
 - 来源：附件 `IdentityCodeTest-v1.2-source.zip`（随 GPL-3.0 分发，参考 ParcelDock v1.0.5）。
 - 处理方式：先核对现有安师大杂烩为 MIT；为避免 GPL 代码进入 MIT 项目，**未复制** `Probe.java`、`CodePolicy.java`、`LoginPolicy.java`、`MainActivity.java`、`Smoke.java`、`LoginSmoke.java` 的任何实现代码或测试代码。
-- 独立实现：`IdentityCodePolicy.kt`、`IdentityUrlPolicy.kt`、`TaobaoIdentityProvider.kt`、`TaobaoLoginWebView.kt` 按方案书列出的路线 2 接口行为（`Probe.cn(ua, 1)` 的请求形状、签名算法、状态码白名单、重试条件、`CodePolicy.cnExpiry` 语义、登录域白名单）从零实现，并使用本仓库自己的合成 fixture 测试；淘宝码格式按本次交付要求进一步收紧为仅 `CS10`（18 位）。
+- 独立实现：`IdentityCodePolicy.kt`、`IdentityUrlPolicy.kt`、`TaobaoIdentityProvider.kt`、`TaobaoLoginWebView.kt` 按方案书列出的路线 2 接口行为（`Probe.cn(ua, 1)` 的请求形状、签名算法、状态码白名单、重试条件、`CodePolicy.cnExpiry` 语义、登录域白名单）从零实现，并使用本仓库自己的合成 fixture 测试；淘宝码格式按本次交付要求收紧为仅 `CS10`，并保持原型 `CS` + 18 位的总长度（`CS10` + 16 位 = 20 位）。
 - 署名：路线 2 行为参考 IdentityCodeTest v1.2 及 ParcelDock v1.0.5，不包含其 GPL 代码。
 
 ## 3. ZXing（Apache-2.0）

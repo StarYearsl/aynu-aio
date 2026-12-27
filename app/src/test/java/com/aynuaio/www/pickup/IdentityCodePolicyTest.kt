@@ -6,15 +6,23 @@ import org.junit.Test
 class IdentityCodePolicyTest {
     private val now = 1_800_000_000_000L
 
-    @Test fun acceptsOnlyStrictCs10() {
-        assertTrue(IdentityCodePolicy.isTaobaoCs10("CS10ABCDEFGHIJ1234"))
-        assertTrue(IdentityCodePolicy.isTaobaoCs10("CS101234567890abcd"))
-        assertFalse(IdentityCodePolicy.isTaobaoCs10("CS80ABCDEFGHIJ1234"))
-        assertFalse(IdentityCodePolicy.isTaobaoCs10("CS20ABCDEFGHIJ1234"))
-        assertFalse(IdentityCodePolicy.isTaobaoCs10("cs10ABCDEFGHIJ1234"))
-        assertFalse(IdentityCodePolicy.isTaobaoCs10("CS10ABCDEFGHIJ123"))
-        assertFalse(IdentityCodePolicy.isTaobaoCs10("CS10ABCDEFGHIJ12345"))
-        assertFalse(IdentityCodePolicy.isTaobaoCs10("CS10ABCDEFGHIJ-234"))
+    @Test fun acceptsOnlyStrictCs10WithPrototypeTotalLength20() {
+        // Prototype CodePolicy accepts CS + 18 alphanumeric chars (20 total);
+        // strict CS10 keeps that 20-char length: "CS10" + 16 chars.
+        assertEquals(20, "CS101234567890ABCDEF".length)
+        assertEquals(20, "CS10ABCDEFGHIJKLMNOP".length)
+        assertTrue(IdentityCodePolicy.isTaobaoCs10("CS101234567890ABCDEF"))
+        assertTrue(IdentityCodePolicy.isTaobaoCs10("CS10ABCDEFGHIJKLMNOP"))
+        assertTrue(IdentityCodePolicy.isTaobaoCs10("CS101234567890abcdef"))
+        // Old 18-char test assumption (CS10 + 14) must be rejected.
+        assertEquals(18, "CS101234567890ABCD".length)
+        assertFalse(IdentityCodePolicy.isTaobaoCs10("CS101234567890ABCD"))
+        assertFalse(IdentityCodePolicy.isTaobaoCs10("CS801234567890ABCDEF"))
+        assertFalse(IdentityCodePolicy.isTaobaoCs10("CS201234567890ABCDEF"))
+        assertFalse(IdentityCodePolicy.isTaobaoCs10("cs101234567890ABCDEF"))
+        assertFalse(IdentityCodePolicy.isTaobaoCs10("CS101234567890ABCDE"))
+        assertFalse(IdentityCodePolicy.isTaobaoCs10("CS101234567890ABCDEFG"))
+        assertFalse(IdentityCodePolicy.isTaobaoCs10("CS101234567890ABCDE-"))
         assertFalse(IdentityCodePolicy.isTaobaoCs10(null))
     }
 
@@ -62,8 +70,8 @@ class IdentityCodePolicyTest {
         val line = IdentityCodePolicy.logLine("TAOBAO", "READY", 200, "SUCCESS", 153, true)
         assertEquals("pickup platform=TAOBAO stage=READY http=200 ret=SUCCESS elapsed=153ms session=true", line)
         val hostile = IdentityCodePolicy.logLine(
-            "TAOBAO;cookie2=secret", "READY?token=abc", 200,
-            "SUCCESS CS10ABCDEFGHIJ1234 Cookie=secret", 10, false
+            "TAOBAO;cookie2=secret", "UNSUPPORTED_FORMAT?token=abc", 200,
+            "SUCCESS CS101234567890ABCDEF Cookie=secret", 10, false
         )
         assertFalse(hostile.contains("secret"))
         assertFalse(hostile.contains("CS10"))
@@ -71,5 +79,8 @@ class IdentityCodePolicyTest {
         assertTrue(hostile.contains("platform=OTHER"))
         assertTrue(hostile.contains("stage=OTHER"))
         assertTrue(hostile.contains("ret=OTHER"))
+        val rejected = IdentityCodePolicy.logLine("TAOBAO", "UNSUPPORTED_FORMAT", 200, "SUCCESS", 321, false)
+        assertEquals("pickup platform=TAOBAO stage=UNSUPPORTED_FORMAT http=200 ret=SUCCESS elapsed=321ms session=false", rejected)
+        assertFalse(rejected.contains("CS10"))
     }
 }

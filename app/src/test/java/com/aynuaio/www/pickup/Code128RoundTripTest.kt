@@ -12,7 +12,7 @@ import org.junit.Test
 
 class Code128RoundTripTest {
     @Test fun rawSyntheticCs10RoundTripsThroughCode128WithQuietZone() {
-        val code = "CS101234567890ABCD"
+        val code = "CS101234567890ABCDEF"
         val matrix = Code128Writer().encode(code, BarcodeFormat.CODE_128, 0, 1)
         assertTrue("quiet zone present", matrix.width > 189)
         val height = 80

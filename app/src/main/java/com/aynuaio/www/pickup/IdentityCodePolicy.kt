@@ -2,7 +2,9 @@ package com.aynuaio.www.pickup
 
 /** Pure identity-code format, expiry and redacted-log policy. */
 object IdentityCodePolicy {
-    private val TAOBAO_CS10 = Regex("^CS10[A-Za-z0-9]{14}$")
+    // Prototype CodePolicy.cn accepted CS + 18 alphanumeric chars (20 total).
+    // Strict CS10 therefore means the "CS10" prefix plus 16 more alphanumeric chars.
+    private val TAOBAO_CS10 = Regex("^CS10[A-Za-z0-9]{16}$")
     private val SAFE_TOKEN = Regex("^[A-Z0-9_]{1,64}$")
     private const val MAX_DISPLAY_MS = 30 * 60 * 1000L
 

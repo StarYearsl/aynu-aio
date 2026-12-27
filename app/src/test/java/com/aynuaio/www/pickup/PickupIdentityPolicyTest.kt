@@ -4,13 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PickupIdentityPolicyTest {
-    private val code = "CS101234567890ABCD"
+    private val code = "CS101234567890ABCDEF"
 
     @Test fun onlyReadyUnexpiredStrictCs10IsDisplayable() {
         val now = 10_000L
         assertTrue(PickupIdentityPolicy.isDisplayable(TaobaoStage.READY, code, now + 1, now))
         assertFalse(PickupIdentityPolicy.isDisplayable(TaobaoStage.READY, code, now, now))
-        assertFalse(PickupIdentityPolicy.isDisplayable(TaobaoStage.READY, "CS801234567890123456", now + 1000, now))
+        assertFalse(PickupIdentityPolicy.isDisplayable(TaobaoStage.READY, "CS801234567890ABCDEF", now + 1000, now))
+        assertFalse(PickupIdentityPolicy.isDisplayable(TaobaoStage.READY, "CS101234567890ABCD", now + 1000, now))
         assertFalse(PickupIdentityPolicy.isDisplayable(TaobaoStage.LOADING, code, now + 1000, now))
         assertFalse(PickupIdentityPolicy.isDisplayable(TaobaoStage.EXPIRED, code, now + 1000, now))
         assertFalse(PickupIdentityPolicy.isDisplayable(TaobaoStage.NETWORK_ERROR, null, 0, now))

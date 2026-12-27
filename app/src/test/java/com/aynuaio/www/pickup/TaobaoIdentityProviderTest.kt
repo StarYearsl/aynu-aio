@@ -4,7 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaobaoIdentityProviderTest {
-    private val syntheticCode = "CS101234567890ABCD"
+    private val syntheticCode = "CS101234567890ABCDEF"
     private var clock = 1_800_000_000_000L
     private val now: () -> Long = { clock }
 
@@ -115,11 +115,26 @@ class TaobaoIdentityProviderTest {
         assertTrue(transport.requests.isEmpty())
     }
 
-    @Test fun rejectsNonCs10FormatsExplicitly() {
+    @Test fun rejectsNonCs10FormatsExplicitlyWithoutLoggingTheCode() {
         val cookies = FakeCookies(mapOf("cookie2" to "c", "unb" to "1"))
-        val transport = FakeTransport(listOf(HttpResult(200, successBody(code = "CS801234567890123456"), emptyList())))
-        val outcome = provider(cookies, transport).fetch()
-        assertEquals(TaobaoFailure.UNSUPPORTED_FORMAT, (outcome as TaobaoFetchOutcome.Failure).kind)
+        val badCodes = listOf(
+            "CS801234567890ABCDEF", // other prefix, 20 chars
+            "CS201234567890ABCDEF", // excluded prefix, 20 chars
+            "CS101234567890ABCD",   // old wrong 18-char assumption
+            "CS101234567890ABCDEFG" // 21 chars
+        )
+        for (bad in badCodes) {
+            val outcome = provider(cookies, FakeTransport(listOf(HttpResult(200, successBody(code = bad), emptyList())))).fetch()
+            assertEquals("format must be rejected: ${bad.length}", TaobaoFailure.UNSUPPORTED_FORMAT, (outcome as TaobaoFetchOutcome.Failure).kind)
+            val failure = outcome as TaobaoFetchOutcome.Failure
+            assertEquals(200, failure.httpStatus)
+            assertEquals("SUCCESS", failure.ret)
+            assertFalse("failure outcome must not carry the rejected code", failure.toString().contains(bad))
+            val log = IdentityCodePolicy.logLine("TAOBAO", "UNSUPPORTED_FORMAT", failure.httpStatus, failure.ret, failure.elapsedMs, false)
+            assertFalse("log must not contain rejected code", log.contains(bad))
+            assertFalse(log.contains("CS10"))
+            assertTrue(log.contains("stage=UNSUPPORTED_FORMAT"))
+        }
     }
 
     @Test fun rejectsMissingOrExpiredExpiryAndMissingPhoneBinding() {

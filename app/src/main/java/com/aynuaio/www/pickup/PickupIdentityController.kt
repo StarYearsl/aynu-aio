@@ -103,7 +103,6 @@ class PickupIdentityController(
     private var taobaoSession = 0L
     private var taobaoAutoBlocked = false
     private var awaitingPddExternalReturn = false
-    private var pddExternalLaunchAt = 0L
     private var qrCleanupJob: Job? = null
 
     // ── Platform selection ──
@@ -196,11 +195,12 @@ class PickupIdentityController(
         when (outcome) {
             is TaobaoFetchOutcome.Success -> {
                 if (!IdentityCodePolicy.isTaobaoCs10(outcome.code) || outcome.expiresAt <= now()) {
+                    val stage = if (outcome.expiresAt <= now()) TaobaoStage.INVALID_EXPIRY else TaobaoStage.UNSUPPORTED_FORMAT
                     taobao = taobao.copy(
-                        stage = if (outcome.expiresAt <= now()) TaobaoStage.INVALID_EXPIRY else TaobaoStage.UNSUPPORTED_FORMAT,
+                        stage = stage,
                         code = null, expiresAt = 0L, message = "身份码无效或已过期"
                     )
-                    log("TAOBAO", "REJECTED", outcome.httpStatus, outcome.ret, outcome.elapsedMs, false)
+                    log("TAOBAO", stage.name, outcome.httpStatus, outcome.ret, outcome.elapsedMs, false)
                 } else {
                     taobao = taobao.copy(
                         stage = TaobaoStage.READY,
@@ -284,13 +284,10 @@ class PickupIdentityController(
 
     fun pddOnExternalReturnPending() {
         awaitingPddExternalReturn = true
-        pddExternalLaunchAt = now()
     }
 
     fun consumePddExternalReturn(): Boolean {
         if (!awaitingPddExternalReturn) return false
-        // Ignore permission-dialog resumes immediately after the app switch.
-        if (now() - pddExternalLaunchAt < 600L) return false
         awaitingPddExternalReturn = false
         return true
     }
@@ -304,7 +301,7 @@ class PickupIdentityController(
                 return@launch
             }
             if (!saved) {
-                toast = "二维码保存失败，请使用官方 App 身份码"
+                toast = PddAuthRecoveryPolicy.failureMessage(PddFailureReason.QR_SAVE, null)
                 return@launch
             }
             log("PDD", "QR_TEMP_SAVED", 0, null, 0L, false)

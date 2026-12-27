@@ -63,11 +63,23 @@ class PddIdentityWebView(
     private var lastQrEmitAt = 0L
     private var loginModalOpen = false
     private var initialStarted = false
+    private var authSettledHandled = false
+    private var pendingAuthNavigate = false
     private val handler = Handler(Looper.getMainLooper())
     private val cachedAssets = ConcurrentHashMap<String, ByteArray>()
 
     private val compatibilityScript: String
     private val loginScript: String
+    private val authObserverScript: String
+
+    private val authNavigateRunnable = Runnable {
+        if (destroyed) return@Runnable
+        if (!active) {
+            pendingAuthNavigate = true
+            return@Runnable
+        }
+        navigateAfterOfficialTicket()
+    }
 
     private val visibilityWatch = object : Runnable {
         override fun run() {
@@ -80,7 +92,11 @@ class PddIdentityWebView(
     private val identityTimeout = object : Runnable {
         override fun run() {
             if (destroyed || !active || !isPddIdentityUrl(url) || lastCodeVisible) return
-            listener.onStage(generation, PddStage.DEGRADED, "官方身份码未显示，请刷新或打开官方 App")
+            listener.onStage(
+                generation,
+                PddStage.DEGRADED,
+                PddAuthRecoveryPolicy.failureMessage(PddFailureReason.CODE_TIMEOUT, url)
+            )
         }
     }
 
@@ -100,6 +116,11 @@ class PddIdentityWebView(
         }
         loginScript = try {
             readAsset(context.assets, "pickup/pdd-qr-login.js")
+        } catch (_: Exception) {
+            ""
+        }
+        authObserverScript = try {
+            readAsset(context.assets, "pickup/pdd-auth-observer.js")
         } catch (_: Exception) {
             ""
         }
@@ -153,7 +174,11 @@ class PddIdentityWebView(
                 if (result == null) {
                     if (appBundle) post {
                         if (!destroyed) {
-                            listener.onStage(generation, PddStage.DEGRADED, "网页兼容加载失败，请点重试")
+                            listener.onStage(
+                                generation,
+                                PddStage.DEGRADED,
+                                PddAuthRecoveryPolicy.failureMessage(PddFailureReason.COMPAT_BUNDLE, this@PddIdentityWebView.url)
+                            )
                         }
                     }
                     return null
@@ -175,23 +200,15 @@ class PddIdentityWebView(
                 if (destroyed || view !== this@PddIdentityWebView) return
                 pageCommitted = false
                 layoutSourceMode = false
+                cancelAuthNavigate()
+                authSettledHandled = false
                 if (url == "about:blank") return
                 if (!IdentityUrlPolicy.isPddHost(url)) {
                     view.stopLoading()
                     listener.onStage(generation, PddStage.DEGRADED, "页面来源不受信任，已停止加载")
                     return
                 }
-                if (IdentityUrlPolicy.isPddHomeRedirect(url)) {
-                    if (!homeRedirectUsed) {
-                        homeRedirectUsed = true
-                        view.stopLoading()
-                        post { if (!destroyed) loadEntry(resetHomeGuard = false) }
-                        return
-                    }
-                    view.stopLoading()
-                    listener.onStage(generation, PddStage.DEGRADED, "官方页面未返回身份码，请点重试或打开官方 App")
-                    return
-                }
+                if (handleHomeRedirect(view, url)) return
                 if (IdentityUrlPolicy.isPddLoginUrl(url)) {
                     signedIn = false
                     loginModalOpen = false
@@ -215,7 +232,12 @@ class PddIdentityWebView(
                 if (!IdentityUrlPolicy.isPddHost(url)) return
                 pageCommitted = true
                 packageNavigation = IdentityUrlPolicy.isPddIdentityUrl(url)
-                if (IdentityUrlPolicy.isPddLoginUrl(url)) injectLoginScript()
+                if (IdentityUrlPolicy.isPddLoginUrl(url)) {
+                    injectLoginScript()
+                    injectAuthObserver()
+                } else if (IdentityUrlPolicy.isPddVerificationUrl(url)) {
+                    injectAuthObserver()
+                }
             }
 
             override fun onPageFinished(view: WebView, url: String) {
@@ -224,19 +246,14 @@ class PddIdentityWebView(
                 CookieManager.getInstance().flush()
                 pageCommitted = true
                 packageNavigation = IdentityUrlPolicy.isPddIdentityUrl(url)
-                if (IdentityUrlPolicy.isPddHomeRedirect(url)) {
-                    if (!homeRedirectUsed) {
-                        homeRedirectUsed = true
-                        post { if (!destroyed) loadEntry(resetHomeGuard = false) }
-                    } else {
-                        listener.onStage(generation, PddStage.DEGRADED, "官方页面未返回身份码，请点重试或打开官方 App")
-                    }
-                    return
-                }
+                if (handleHomeRedirect(view, url)) return
                 if (IdentityUrlPolicy.isPddLoginUrl(url)) {
                     injectLoginScript()
+                    injectAuthObserver()
                 } else if (IdentityUrlPolicy.isPddVerificationUrl(url)) {
-                    // Official verification stays on its own page; no ticket/anti-content replay.
+                    // Official verification stays on its own page; only observe its own ticket completion.
+                    // No ticket/anti-content request is synthesized or replayed.
+                    injectAuthObserver()
                 } else if (IdentityUrlPolicy.isPddIdentityUrl(url)) {
                     startVisibilityWatch()
                 }
@@ -245,19 +262,31 @@ class PddIdentityWebView(
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (destroyed || !request.isForMainFrame) return
                 stopWatches()
-                listener.onStage(generation, PddStage.NETWORK_ERROR, "网络异常，请检查网络后重试")
+                listener.onStage(
+                    generation,
+                    PddStage.NETWORK_ERROR,
+                    PddAuthRecoveryPolicy.failureMessage(PddFailureReason.LOAD_ERROR, request.url.toString())
+                )
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
                 if (destroyed || !request.isForMainFrame) return
                 stopWatches()
-                listener.onStage(generation, PddStage.SERVICE_UNAVAILABLE, "官方网页暂时不可用，请稍后重试")
+                listener.onStage(
+                    generation,
+                    PddStage.SERVICE_UNAVAILABLE,
+                    PddAuthRecoveryPolicy.failureMessage(PddFailureReason.HTTP_ERROR, request.url.toString())
+                )
             }
 
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                 handler.cancel()
                 stopWatches()
-                listener.onStage(generation, PddStage.SSL_ERROR, "安全连接验证失败，请检查网络或手机日期")
+                listener.onStage(
+                    generation,
+                    PddStage.SSL_ERROR,
+                    PddAuthRecoveryPolicy.failureMessage(PddFailureReason.SSL_ERROR, this@PddIdentityWebView.url)
+                )
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -292,6 +321,20 @@ class PddIdentityWebView(
                             if (loginModalOpen) PddStage.WAITING_CONFIRMATION else PddStage.NEED_LOGIN,
                             if (loginModalOpen) "请使用拼多多扫一扫确认" else "请点击登录页的扫码登录"
                         )
+                    }
+                    return true
+                }
+                if (value == PREFIX_QR_CONFIRMED) {
+                    if (IdentityUrlPolicy.isPddLoginUrl(url)) {
+                        listener.onStage(generation, PddStage.WAITING_CONFIRMATION, "已扫码，等待官方完成登录…")
+                    }
+                    return true
+                }
+                if (value == PREFIX_AUTH_SETTLED) {
+                    if (PddAuthRecoveryPolicy.shouldEnterIdentityAfterOfficialTicket(url, authSettledHandled)) {
+                        authSettledHandled = true
+                        cancelAuthNavigate()
+                        handler.postDelayed(authNavigateRunnable, 150L)
                     }
                     return true
                 }
@@ -369,8 +412,52 @@ class PddIdentityWebView(
         evaluateJavascript(loginScript, null)
     }
 
+    private fun injectAuthObserver() {
+        if (authObserverScript.isEmpty() || destroyed) return
+        if (isPddLoginUrl(url) || isPddVerificationUrl(url)) {
+            evaluateJavascript(authObserverScript, null)
+        }
+    }
+
+    private fun cancelAuthNavigate() {
+        handler.removeCallbacks(authNavigateRunnable)
+        pendingAuthNavigate = false
+    }
+
+    /** Official ticket succeeded on the current login/verification page: enter the identity entry once. */
+    private fun navigateAfterOfficialTicket() {
+        if (destroyed) return
+        val current = url
+        if (!PddAuthRecoveryPolicy.shouldEnterIdentityAfterOfficialTicket(current, false)) return
+        listener.onStage(generation, PddStage.LOADING_IDENTITY, "官方登录已完成，正在进入身份码页…")
+        pendingAuthNavigate = false
+        loadEntry(resetHomeGuard = true)
+    }
+
+    private fun handleHomeRedirect(view: WebView, raw: String): Boolean {
+        return when (PddAuthRecoveryPolicy.homeRedirectAction(raw, homeRedirectUsed)) {
+            PddHomeRedirectAction.ALLOW -> false
+            PddHomeRedirectAction.REDIRECT_ENTRY_ONCE -> {
+                homeRedirectUsed = true
+                view.stopLoading()
+                post { if (!destroyed) loadEntry(resetHomeGuard = false) }
+                true
+            }
+            PddHomeRedirectAction.STOP_LOOP -> {
+                view.stopLoading()
+                listener.onStage(
+                    generation,
+                    PddStage.DEGRADED,
+                    PddAuthRecoveryPolicy.failureMessage(PddFailureReason.HOME_LOOP, null)
+                )
+                true
+            }
+        }
+    }
+
     private fun loadEntry(resetHomeGuard: Boolean = true) {
         if (destroyed) return
+        cancelAuthNavigate()
         initialStarted = true
         if (resetHomeGuard) homeRedirectUsed = false
         signedIn = false
@@ -442,16 +529,38 @@ class PddIdentityWebView(
         }
     }
 
-    /** Called when the card/page becomes visible in the foreground. Always refreshes state once. */
-    fun onForegroundResumed(forceEntryReload: Boolean) {
+    /**
+     * Called when the card/page returns to the foreground.
+     * Keeps the same official login/verification document alive (like HandyCode 0.8.8):
+     * reloading ENTRY here races the official QR ticket completion and sends the user
+     * back to the login page. Only non-auth/error pages are reloaded.
+     */
+    fun onForegroundResumed() {
         if (destroyed) return
         active = true
         onResume()
         evaluateJavascript("window.HandyPddLayout&&window.HandyPddLayout.setActive(true)", null)
-        if (forceEntryReload || !pageCommitted || isPddIdentityUrl(url) || isPddLoginUrl(url) || isPddVerificationUrl(url)) {
-            reloadEntry()
-        } else if (IdentityUrlPolicy.isPddHost(url)) {
-            startVisibilityWatch()
+        if (pendingAuthNavigate) {
+            pendingAuthNavigate = false
+            if (PddAuthRecoveryPolicy.shouldEnterIdentityAfterOfficialTicket(url, false)) {
+                listener.onStage(generation, PddStage.LOADING_IDENTITY, "官方登录已完成，正在进入身份码页…")
+                loadEntry(resetHomeGuard = true)
+                return
+            }
+        }
+        when (PddAuthRecoveryPolicy.resumeAction(url)) {
+            PddResumeAction.KEEP_AUTH_PAGE -> {
+                if (isPddLoginUrl(url)) {
+                    injectLoginScript()
+                    evaluateJavascript("window.AynuPddQrLogin&&window.AynuPddQrLogin.onResume()", null)
+                }
+                injectAuthObserver()
+            }
+            PddResumeAction.RECHECK_IDENTITY -> {
+                startVisibilityWatch()
+                checkCodeVisible()
+            }
+            PddResumeAction.LOAD_ENTRY -> reloadEntry()
         }
     }
 
@@ -467,6 +576,7 @@ class PddIdentityWebView(
         if (destroyed) return
         destroyed = true
         active = false
+        cancelAuthNavigate()
         stopWatches()
         stopLoading()
         webChromeClient = null
@@ -618,6 +728,8 @@ class PddIdentityWebView(
         private const val PREFIX_MODAL = "__AYNU_PDD_LOGIN_MODAL__:"
         private const val PREFIX_LAYOUT = "__HANDYCODE_PDD_LAYOUT__:"
         private const val AUTH_SIGNED_IN = "__HANDYCODE_PDD_AUTH__:signed-in"
+        private const val PREFIX_QR_CONFIRMED = "__AYNU_PDD_QR_CONFIRMED__:1"
+        private const val PREFIX_AUTH_SETTLED = "__AYNU_PDD_AUTH_SETTLED__:1"
 
         /**
          * Boolean-only visibility check of the official projected barcode/QR image.
