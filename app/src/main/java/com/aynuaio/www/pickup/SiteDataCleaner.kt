@@ -79,20 +79,37 @@ object SiteDataCleaner {
     fun clearAll(onDone: (Boolean) -> Unit) {
         try {
             val cookies = CookieManager.getInstance()
-            cookies.removeAllCookies { success ->
-                var ok = success
+            cookies.removeAllCookies { removedAnyCookie ->
+                var webStorageCleared = true
                 try {
                     WebStorage.getInstance().deleteAllData()
                 } catch (_: Exception) {
-                    ok = false
+                    webStorageCleared = false
                 } catch (_: LinkageError) {
-                    ok = false
+                    webStorageCleared = false
                 }
+                var flushOk = true
                 try {
                     cookies.flush()
                 } catch (_: Exception) {
-                    ok = false
+                    flushOk = false
+                } catch (_: LinkageError) {
+                    flushOk = false
                 }
+                var hasCookiesAfter = true
+                try {
+                    hasCookiesAfter = cookies.hasCookies()
+                } catch (_: Exception) {
+                    flushOk = false
+                } catch (_: LinkageError) {
+                    flushOk = false
+                }
+                val ok = SiteDataCleanerPolicy.isClearAllSuccessful(
+                    removedAnyCookie = removedAnyCookie,
+                    hasCookiesAfter = hasCookiesAfter,
+                    webStorageCleared = webStorageCleared,
+                    flushSucceeded = flushOk
+                )
                 main.post { onDone(ok) }
             }
         } catch (_: Exception) {

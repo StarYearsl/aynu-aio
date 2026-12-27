@@ -51,6 +51,11 @@ object PrefsHelper {
     /** 是否已经 init 过。 */
     val isInitialized: Boolean get() = ::prefs.isInitialized
 
+    internal data class InitOutcome(
+        val encryptedActive: Boolean,
+        val legacyPlainDestroyed: Boolean
+    )
+
     @Synchronized
     fun init(context: Context) {
         if (isInitialized) return
@@ -59,6 +64,7 @@ object PrefsHelper {
         val legacyPlain = runCatching {
             appContext.getSharedPreferences(FILE_PLAIN, Context.MODE_PRIVATE)
         }.getOrNull()
+        val ui = appContext.getSharedPreferences(FILE_UI_PREFS, Context.MODE_PRIVATE)
 
         val encrypted = try {
             val masterKey = MasterKey.Builder(appContext)
@@ -75,45 +81,76 @@ object PrefsHelper {
             null
         }
 
-        encryptedPrefs = encrypted
-        uiPrefs = appContext.getSharedPreferences(FILE_UI_PREFS, Context.MODE_PRIVATE)
+        initializeStores(legacyPlain, encrypted, ui) { destroyLegacyPlain(appContext, legacyPlain) }
+    }
 
-        if (encrypted != null) {
-            prefs = encrypted
+    /**
+     * Full initialization/migration decision shared by production [init] and unit tests.
+     * UI migration must succeed before its legacy plaintext source can be retired; a
+     * corrupted encrypted store is handled without throwing and leaves sensitive access
+     * fail-closed.
+     */
+    @Synchronized
+    internal fun initializeStores(
+        legacyPlain: SharedPreferences?,
+        encrypted: SharedPreferences?,
+        ui: SharedPreferences,
+        destroyPlain: () -> Boolean
+    ): InitOutcome {
+        val encryptedAll = encrypted?.let { runCatching { it.all }.getOrNull() }
+        val secureUsable = encrypted != null && encryptedAll != null
+        val legacyAll = legacyPlain?.let { runCatching { it.all }.getOrNull() }
+        uiPrefs = ui
+        encryptedPrefs = if (secureUsable) encrypted else null
+
+        if (secureUsable) {
+            prefs = encrypted!!
             usingPlaintextFallback = false
-            // 旧版本的 UI 偏好曾保存在加密文件或回退明文文件中，先迁移到独立 UI 文件。
-            if (legacyPlain != null && !migrateUiPrefs(legacyPlain, uiPrefs, uiEntriesForMigration(legacyPlain.all))) {
-                AppLogger.w("旧版界面偏好从明文文件迁移失败，保留原文件以便下次重试")
-            }
-            if (!migrateUiPrefs(encrypted, uiPrefs, uiEntriesForMigration(encrypted.all))) {
+            if (!migrateUiPrefs(encrypted!!, ui, uiEntriesForMigration(encryptedAll!!))) {
                 AppLogger.w("旧版界面偏好从加密文件迁移失败，保留原值以便下次重试")
             }
-            // 只有敏感键全部提交成功后才销毁旧明文文件，失败时保留以便下次启动重试。
-            val plainMigrated = legacyPlain == null || migrateLegacyPlain(legacyPlain, encrypted)
-            if (plainMigrated) {
-                if (!destroyLegacyPlain(appContext, legacyPlain)) {
-                    AppLogger.w("旧明文偏好清理失败，将在下次启动重试")
-                }
-            } else {
-                AppLogger.w("旧明文偏好迁移提交失败，保留原文件以便下次启动重试")
-            }
-        } else {
-            // 失败即关闭：敏感写入全部被拒绝；prefs 指向独立的非敏感 UI 文件以免误写。
-            prefs = uiPrefs
-            usingPlaintextFallback = true
-            AppLogger.w("加密存储初始化失败，已禁用敏感偏好读写，请清除应用数据后重试")
-            if (legacyPlain != null) {
-                migrateUiPrefs(legacyPlain, uiPrefs, uiEntriesForMigration(legacyPlain.all))
-                if (!destroyLegacyPlain(appContext, legacyPlain)) {
-                    AppLogger.w("旧明文偏好清理失败，将在下次启动重试")
-                }
-            }
+            if (legacyPlain == null) return InitOutcome(encryptedActive = true, legacyPlainDestroyed = false)
+            val legacyUiOk = legacyAll != null &&
+                migrateUiPrefs(legacyPlain, ui, uiEntriesForMigration(legacyAll))
+            val sensitiveOk = legacyAll != null && migrateSensitiveEntries(legacyAll, encrypted!!)
+            if (!legacyUiOk) AppLogger.w("旧版界面偏好从明文文件迁移失败，保留原文件以便下次重试")
+            if (!sensitiveOk) AppLogger.w("旧明文敏感偏好迁移提交失败，保留原文件以便下次重试")
+            // 只有 UI 与敏感键全部迁移成功后才退役旧明文文件。
+            val shouldDestroy = legacyUiOk && sensitiveOk
+            val destroyed = if (shouldDestroy) runCatching { destroyPlain() }.getOrDefault(false) else false
+            if (shouldDestroy && !destroyed) AppLogger.w("旧明文偏好清理失败，将在下次启动重试")
+            return InitOutcome(encryptedActive = true, legacyPlainDestroyed = destroyed)
         }
+
+        // 失败即关闭：敏感读写全部禁用；prefs 指向独立 UI 文件，绝不写入敏感数据。
+        prefs = ui
+        usingPlaintextFallback = true
+        if (encrypted != null) {
+            AppLogger.w("加密偏好读取失败，已禁用敏感偏好读写并保留旧明文界面数据以便恢复")
+        } else {
+            AppLogger.w("加密存储初始化失败，已禁用敏感偏好读写，请清除应用数据后重试")
+        }
+        if (legacyPlain == null) return InitOutcome(encryptedActive = false, legacyPlainDestroyed = false)
+        val legacyUiOk = legacyAll != null &&
+            migrateUiPrefs(legacyPlain, ui, uiEntriesForMigration(legacyAll))
+        // 即使 UI 迁移失败也先尝试清除旧明文中的敏感键，维持敏感数据失败关闭并保留 UI 供重试。
+        val sensitiveCleared = legacyAll != null && clearSensitiveKeys(legacyPlain, legacyAll)
+        if (!legacyUiOk) AppLogger.w("旧版界面偏好从明文文件迁移失败，保留原文件以便下次重试")
+        if (!sensitiveCleared) AppLogger.w("旧明文敏感偏好清理失败，将在下次启动重试")
+        val shouldDestroy = legacyUiOk && sensitiveCleared
+        val destroyed = if (shouldDestroy) runCatching { destroyPlain() }.getOrDefault(false) else false
+        if (shouldDestroy && !destroyed) AppLogger.w("旧明文偏好清理失败，将在下次启动重试")
+        return InitOutcome(encryptedActive = false, legacyPlainDestroyed = destroyed)
     }
 
     @Synchronized
     internal fun migrateLegacyPlain(legacy: SharedPreferences, secure: SharedPreferences): Boolean {
-        val entries = sensitiveEntriesForMigration(legacy.all)
+        val all = runCatching { legacy.all }.getOrNull() ?: return false
+        return migrateSensitiveEntries(all, secure)
+    }
+
+    internal fun migrateSensitiveEntries(legacyAll: Map<String, *>, secure: SharedPreferences): Boolean {
+        val entries = sensitiveEntriesForMigration(legacyAll)
         if (entries.isEmpty()) return true
         return try {
             val editor = secure.edit()
@@ -121,6 +158,18 @@ object PrefsHelper {
                 if (secure.contains(key)) continue
                 putPreference(editor, key, value)
             }
+            editor.commit()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    internal fun clearSensitiveKeys(legacy: SharedPreferences, legacyAll: Map<String, *>): Boolean {
+        val sensitiveKeys = legacyAll.keys.filter { isSensitivePrefsKey(it) }
+        if (sensitiveKeys.isEmpty()) return true
+        return try {
+            val editor = legacy.edit()
+            sensitiveKeys.forEach { editor.remove(it) }
             editor.commit()
         } catch (_: Exception) {
             false
@@ -425,8 +474,14 @@ object PrefsHelper {
         set(v) = uiPrefs.edit().putBoolean("pddPickupEverReady", v).apply()
 
     /** 应用级注销后取件 WebView 清理尚未确认完成时持久化，阻止跨进程复用旧会话。 */
-    var pickupLogoutCleanupPending: Boolean get() = uiBoolean("pickupLogoutCleanupPending", false)
-        set(v) = uiPrefs.edit().putBoolean("pickupLogoutCleanupPending", v).apply()
+    val pickupLogoutCleanupPending: Boolean get() = uiBoolean("pickupLogoutCleanupPending", false)
+
+    /** 同步落盘门禁标记并返回 commit 结果；应用退出前必须先确认写入成功。 */
+    fun setPickupLogoutCleanupPending(pending: Boolean): Boolean = try {
+        uiPrefs.edit().putBoolean("pickupLogoutCleanupPending", pending).commit()
+    } catch (_: Exception) {
+        false
+    }
 
     /**
      * 消费趋势卡片的视图状态（跨会话保留）。

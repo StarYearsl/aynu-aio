@@ -1,6 +1,7 @@
 package com.aynuaio.www.data
 
 import android.content.SharedPreferences
+import com.aynuaio.www.pickup.PickupLogoutPolicy
 import com.aynuaio.www.utils.PrefsHelper
 import java.lang.reflect.Proxy
 import java.time.LocalDate
@@ -138,44 +139,67 @@ class ParityPrefsTest {
 
     private fun fakePrefs(
         store: MutableMap<String, Any?>,
-        commitResult: Boolean = true
+        commitResult: Boolean = true,
+        failReadAll: Boolean = false
     ): SharedPreferences {
-        lateinit var prefs: SharedPreferences
-        val editor = Proxy.newProxyInstance(
-            SharedPreferences.Editor::class.java.classLoader,
-            arrayOf(SharedPreferences.Editor::class.java)
-        ) { proxy, method, args ->
-            when (method.name) {
-                "putString", "putBoolean", "putInt", "putLong", "putFloat", "putStringSet" -> {
-                    store[args!![0] as String] = args[1]
-                    proxy
-                }
-                "remove" -> {
-                    store.remove(args!![0] as String)
-                    proxy
-                }
-                "clear" -> {
-                    // clear() is applied when committed/applied below.
-                    proxy
-                }
-                "apply" -> null
-                "commit" -> commitResult
-                else -> error("Unexpected editor call: ${method.name}")
+        fun newEditor(): SharedPreferences.Editor {
+            val pending = mutableMapOf<String, Any?>()
+            val removed = mutableSetOf<String>()
+            var clearAll = false
+            fun applyChanges() {
+                if (clearAll) store.clear()
+                removed.forEach { store.remove(it) }
+                pending.forEach { (key, value) -> store[key] = value }
             }
+            return Proxy.newProxyInstance(
+                SharedPreferences.Editor::class.java.classLoader,
+                arrayOf(SharedPreferences.Editor::class.java)
+            ) { proxy, method, args ->
+                when (method.name) {
+                    "putString", "putBoolean", "putInt", "putLong", "putFloat", "putStringSet" -> {
+                        val key = args!![0] as String
+                        pending[key] = args[1]
+                        removed.remove(key)
+                        proxy
+                    }
+                    "remove" -> {
+                        val key = args!![0] as String
+                        pending.remove(key)
+                        removed.add(key)
+                        proxy
+                    }
+                    "clear" -> {
+                        clearAll = true
+                        pending.clear()
+                        removed.clear()
+                        proxy
+                    }
+                    "apply" -> {
+                        applyChanges()
+                        null
+                    }
+                    "commit" -> {
+                        if (commitResult) {
+                            applyChanges()
+                            true
+                        } else false
+                    }
+                    else -> error("Unexpected editor call: ${method.name}")
+                }
+            } as SharedPreferences.Editor
         }
-        prefs = Proxy.newProxyInstance(
+        return Proxy.newProxyInstance(
             SharedPreferences::class.java.classLoader,
             arrayOf(SharedPreferences::class.java)
         ) { _, method, args ->
             when {
-                method.name == "edit" -> editor
-                method.name == "getAll" -> store.toMap()
+                method.name == "edit" -> newEditor()
+                method.name == "getAll" -> if (failReadAll) error("corrupted ciphertext") else store.toMap()
                 method.name == "contains" -> store.containsKey(args!![0])
                 method.name.startsWith("get") -> store[args!![0]] ?: args[1]
                 else -> error("Unexpected prefs call: ${method.name}")
             }
         } as SharedPreferences
-        return prefs
     }
 
     @Test fun `ui preference migration copies theme layout and pickup platform without overwriting target`() {
@@ -221,5 +245,128 @@ class ParityPrefsTest {
         assertTrue(PrefsHelper.migrateLegacyPlain(source, retryTarget))
         assertEquals("lc", retryTarget.getString("loginCode", ""))
         assertEquals("DARK", retryTarget.getString("themeMode", "DARK"))
+    }
+
+    @Test fun `init retains legacy plain when UI migration fails even if sensitive migration succeeds`() {
+        val legacyValues = mutableMapOf<String, Any?>(
+            "themeMode" to "DARK",
+            "loginCode" to "lc"
+        )
+        val secureValues = mutableMapOf<String, Any?>()
+        val uiValues = mutableMapOf<String, Any?>()
+        val legacy = fakePrefs(legacyValues)
+        val secure = fakePrefs(secureValues)
+        val failingUi = fakePrefs(uiValues, commitResult = false)
+        var destroyed = false
+
+        val outcome = PrefsHelper.initializeStores(legacy, secure, failingUi) {
+            destroyed = true
+            legacyValues.clear()
+            true
+        }
+
+        assertTrue(outcome.encryptedActive)
+        assertFalse(outcome.legacyPlainDestroyed)
+        assertFalse(destroyed)
+        assertEquals("lc", secureValues["loginCode"])
+        assertEquals("DARK", legacyValues["themeMode"])
+        assertFalse(uiValues.containsKey("themeMode"))
+    }
+
+    @Test fun `init retains legacy plain when sensitive migration fails even if UI migration succeeds`() {
+        val legacyValues = mutableMapOf<String, Any?>(
+            "themeMode" to "DARK",
+            "loginCode" to "lc"
+        )
+        val uiValues = mutableMapOf<String, Any?>()
+        val legacy = fakePrefs(legacyValues)
+        val failingSecure = fakePrefs(mutableMapOf(), commitResult = false)
+        val ui = fakePrefs(uiValues)
+        var destroyed = false
+
+        val outcome = PrefsHelper.initializeStores(legacy, failingSecure, ui) {
+            destroyed = true
+            legacyValues.clear()
+            true
+        }
+
+        assertTrue(outcome.encryptedActive)
+        assertFalse(outcome.legacyPlainDestroyed)
+        assertFalse(destroyed)
+        assertEquals("DARK", uiValues["themeMode"])
+        assertEquals("lc", legacyValues["loginCode"])
+    }
+
+    @Test fun `fallback init clears plaintext sensitive keys but keeps UI until migration succeeds`() {
+        val legacyValues = mutableMapOf<String, Any?>(
+            "themeMode" to "DARK",
+            "loginCode" to "lc"
+        )
+        val uiValues = mutableMapOf<String, Any?>()
+        val legacy = fakePrefs(legacyValues)
+        val failingUi = fakePrefs(uiValues, commitResult = false)
+        var destroyed = false
+
+        val first = PrefsHelper.initializeStores(legacy, null, failingUi) {
+            destroyed = true
+            legacyValues.clear()
+            true
+        }
+
+        assertFalse(first.encryptedActive)
+        assertFalse(first.legacyPlainDestroyed)
+        assertFalse(destroyed)
+        assertTrue(PrefsHelper.usingPlaintextFallback)
+        assertFalse(legacyValues.containsKey("loginCode"))
+        assertEquals("DARK", legacyValues["themeMode"])
+        assertFalse(uiValues.containsKey("themeMode"))
+
+        val ui = fakePrefs(uiValues)
+        val second = PrefsHelper.initializeStores(legacy, null, ui) {
+            destroyed = true
+            legacyValues.clear()
+            true
+        }
+
+        assertFalse(second.encryptedActive)
+        assertTrue(second.legacyPlainDestroyed)
+        assertTrue(destroyed)
+        assertEquals("DARK", uiValues["themeMode"])
+        assertTrue(PrefsHelper.usingPlaintextFallback)
+        assertFalse(legacyValues.containsKey("loginCode"))
+    }
+
+    @Test fun `init handles corrupted encrypted store without crashing and stays fail closed`() {
+        val secure = fakePrefs(mutableMapOf("loginCode" to "bad"), failReadAll = true)
+        val ui = fakePrefs(mutableMapOf())
+        val outcome = PrefsHelper.initializeStores(null, secure, ui) { true }
+
+        assertFalse(outcome.encryptedActive)
+        assertTrue(PrefsHelper.usingPlaintextFallback)
+        assertEquals("", PrefsHelper.loginCode)
+        assertFalse(PrefsHelper.saveAuth("lc", "1", "2", "3", "13800138000", "name"))
+    }
+
+    @Test fun `pickup logout gate commits synchronously and survives simulated restart`() {
+        val persisted = mutableMapOf<String, Any?>()
+        uiField.set(PrefsHelper, fakePrefs(persisted))
+
+        assertTrue(PrefsHelper.setPickupLogoutCleanupPending(true))
+        assertEquals(true, persisted["pickupLogoutCleanupPending"])
+
+        // New prefs instance over the same persisted file simulates process restart.
+        uiField.set(PrefsHelper, fakePrefs(persisted))
+        assertTrue(PrefsHelper.pickupLogoutCleanupPending)
+        assertTrue(PickupLogoutPolicy.blocksPickupAccess(PrefsHelper.pickupLogoutCleanupPending, false))
+
+        // Failed commit must report failure and leave the persisted gate in place.
+        uiField.set(PrefsHelper, fakePrefs(persisted, commitResult = false))
+        assertFalse(PrefsHelper.setPickupLogoutCleanupPending(false))
+        assertEquals(true, persisted["pickupLogoutCleanupPending"])
+        assertTrue(PrefsHelper.pickupLogoutCleanupPending)
+
+        uiField.set(PrefsHelper, fakePrefs(persisted))
+        assertTrue(PrefsHelper.setPickupLogoutCleanupPending(false))
+        assertFalse(PrefsHelper.pickupLogoutCleanupPending)
     }
 }

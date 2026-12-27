@@ -463,16 +463,21 @@ class PickupIdentityController(
         qrCleanupJob?.cancel()
         qrCleanupJob = null
         scope.launch(Dispatchers.IO) { qrTempStore.delete() }
-        // 在清除确认前保持门禁并持久化，进程被杀后的下次启动也不会复用旧 Cookie。
+        // 在清除确认前保持门禁并同步落盘，进程被杀后的下次启动也不会复用旧 Cookie。
         appLogoutCleanupPending = true
         appLogoutCleanupFailed = false
-        PrefsHelper.pickupLogoutCleanupPending = true
+        if (!PrefsHelper.setPickupLogoutCleanupPending(true)) {
+            toast = "无法持久化取件清理状态，请尽快完成清理或清除应用数据"
+        }
         startAppLogoutCleanup()
     }
 
     fun retryAppLogoutCleanup() {
         if (!appLogoutCleanupPending || !appLogoutCleanupFailed) return
         appLogoutCleanupFailed = false
+        if (!PrefsHelper.setPickupLogoutCleanupPending(true)) {
+            toast = "无法持久化取件清理状态，请尽快完成清理或清除应用数据"
+        }
         startAppLogoutCleanup()
     }
 
@@ -500,7 +505,9 @@ class PickupIdentityController(
     private fun finishAppLogoutCleanup() {
         appLogoutCleanupPending = false
         appLogoutCleanupFailed = false
-        PrefsHelper.pickupLogoutCleanupPending = false
+        if (!PrefsHelper.setPickupLogoutCleanupPending(false)) {
+            runCatching { AppLogger.w("取件清理门禁标记清除失败，下次启动将重新确认清理") }
+        }
     }
 
     fun cleanup() {
