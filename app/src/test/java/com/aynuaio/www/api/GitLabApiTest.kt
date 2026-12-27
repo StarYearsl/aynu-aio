@@ -48,4 +48,42 @@ class GitLabApiTest {
             {"name":"f.apk","url":"https://gitlab.com/f.apk","digest":"sha256:$sha"}
         """).apkAsset)
     }
+
+    @Test fun productionReleaseDescriptionProvidesSizeAndDigestContract() {
+        // Shape observed from the live GitLab releases API: links have no digest/size fields.
+        val json = """
+            {
+              "tag_name":"v26.12.33",
+              "description":"### 修复\r\n\r\n- APK：`aynu-aio-v26.12.33-arm64-v8a.apk`\r\n- 大小：`2,234,816` 字节\r\n- SHA-256：`0f24a2e597503e3160cc62f9ea6e03d112a525243e8deac112e6fa80882eab3c`",
+              "released_at":"2026-12-27T15:52:04.207Z",
+              "assets":{"links":[{
+                "id":15528347,
+                "name":"aynu-aio-v26.12.33-arm64-v8a.apk",
+                "url":"https://gitlab.com/api/v4/projects/staryears07%2Faynu-aio/packages/generic/release-assets/v26.12.33/aynu-aio-v26.12.33-arm64-v8a.apk",
+                "direct_asset_url":"https://gitlab.com/staryears07/aynu-aio/-/releases/v26.12.33/downloads/aynu-aio-v26.12.33-arm64-v8a.apk",
+                "link_type":"other"
+              }]}
+            }
+        """.trimIndent()
+        val file = GitLabApi.parseRelease(JsonParser.parseString(json).asJsonObject).apkAsset!!
+        assertEquals("aynu-aio-v26.12.33-arm64-v8a.apk", file.name)
+        assertEquals(2_234_816L, file.sizeBytes)
+        assertEquals("0f24a2e597503e3160cc62f9ea6e03d112a525243e8deac112e6fa80882eab3c", file.sha256)
+        assertEquals(
+            "https://gitlab.com/staryears07/aynu-aio/-/releases/v26.12.33/downloads/aynu-aio-v26.12.33-arm64-v8a.apk",
+            file.downloadUrl
+        )
+    }
+
+    @Test fun descriptionMetadataMustMatchAssetName() {
+        val json = """
+            {
+              "tag_name":"v1",
+              "description":"- APK：`other.apk`\n- 大小：`100` 字节\n- SHA-256：`$sha`",
+              "released_at":"2026-12-27T15:52:04Z",
+              "assets":{"links":[{"name":"app.apk","direct_asset_url":"https://gitlab.com/app.apk"}]}
+            }
+        """.trimIndent()
+        assertNull(GitLabApi.parseRelease(JsonParser.parseString(json).asJsonObject).apkAsset)
+    }
 }

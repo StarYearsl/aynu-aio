@@ -30,10 +30,8 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
 import org.json.JSONObject
@@ -106,6 +104,9 @@ class PddIdentityWebView(
     }
     private val bundleCacheKey: ByteArray? by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         if (PrefsHelper.isInitialized) runCatching { PrefsHelper.bundleCacheHmacKey() }.getOrNull() else null
+    }
+    private val bundleDiskCache: PddBundleDiskCache by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        PddBundleDiskCache(java.io.File(context.cacheDir, "pdd_bundles_v3")) { bundleCacheKey }
     }
 
     private val compatibilityScript: String
@@ -888,50 +889,11 @@ class PddIdentityWebView(
         }
     }
 
-    private fun bundleCacheFile(cacheKey: String, ext: String): java.io.File? {
-        return try {
-            val dir = java.io.File(context.cacheDir, "pdd_bundles_v3")
-            if (!dir.exists() && !dir.mkdirs()) return null
-            val hash = MessageDigest.getInstance("SHA-256").digest(cacheKey.toByteArray(StandardCharsets.UTF_8))
-            val hex = StringBuilder(64)
-            for (b in hash) hex.append(String.format(Locale.ROOT, "%02x", b))
-            java.io.File(dir, "$hex$ext")
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun readDiskBundle(cacheKey: String, ext: String): ByteArray? {
-        val file = bundleCacheFile(cacheKey, ext) ?: return null
-        if (!file.isFile || file.length() <= 32 || file.length() > (6L * 1024 * 1024) + 32) return null
-        val key = bundleCacheKey ?: return null
-        val sealed = try {
-            file.readBytes()
-        } catch (_: Exception) {
-            null
-        } ?: return null
-        val bytes = PddBundleCacheIntegrity.open(key, cacheKey, sealed, 6 * 1024 * 1024)
-        if (bytes == null) {
-            runCatching { file.delete() }
-            return null
-        }
-        return bytes
-    }
+    private fun readDiskBundle(cacheKey: String, ext: String): ByteArray? =
+        bundleDiskCache.read(cacheKey, ext, PddBundleDiskCache.MAX_BYTES)
 
     private fun writeDiskBundle(cacheKey: String, ext: String, bytes: ByteArray) {
-        val file = bundleCacheFile(cacheKey, ext) ?: return
-        if (bytes.isEmpty() || bytes.size > 6 * 1024 * 1024) return
-        val key = bundleCacheKey ?: return
-        try {
-            val sealed = PddBundleCacheIntegrity.seal(key, cacheKey, bytes)
-            val dir = file.parentFile
-            val existing = dir?.listFiles()
-            if (existing != null && existing.size >= 64) existing.forEach { it.delete() }
-            val tmp = java.io.File(dir, file.name + ".tmp")
-            tmp.writeBytes(sealed)
-            if (!tmp.renameTo(file)) tmp.delete()
-        } catch (_: Exception) {
-        }
+        bundleDiskCache.write(cacheKey, ext, bytes)
     }
 
     private fun putMemoryCache(key: String, bytes: ByteArray) {

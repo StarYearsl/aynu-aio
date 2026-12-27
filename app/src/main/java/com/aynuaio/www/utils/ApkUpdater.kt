@@ -84,6 +84,9 @@ object ApkUpdater {
     private val client = SharedHttpClient.base.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        // Redirects are handled manually so every hop is re-validated before requesting it.
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     /** 是否正在下载（界面用来禁掉重复点击） */
@@ -183,45 +186,73 @@ object ApkUpdater {
         }
         if (target.exists()) target.delete()
 
-        val req = Request.Builder()
-            .url(url)
-            .header("Accept", "application/octet-stream")
-            .header("User-Agent", "aynu-aio-Android")
-            .build()
+        var currentUrl = url
+        var redirects = 0
+        val seenUrls = mutableSetOf(url)
+        var declaredLength = 0L
+        try {
+            while (true) {
+                if (!UpdateIntegrityPolicy.isTrustedUrl(currentUrl)) {
+                    error("更新包下载地址不受信任，已阻止下载")
+                }
+                val hopReq = Request.Builder()
+                    .url(currentUrl)
+                    .header("Accept", "application/octet-stream")
+                    .header("User-Agent", "aynu-aio-Android")
+                    .build()
+                val nextUrl: String? = client.newCall(hopReq).executeCancellable { resp ->
+                    if (resp.isRedirect) {
+                        val decision = UpdateIntegrityPolicy.resolveRedirect(
+                            currentUrl = resp.request.url.toString(),
+                            location = resp.header("Location"),
+                            redirectsSoFar = redirects
+                        )
+                        when (decision) {
+                            is UpdateIntegrityPolicy.RedirectDecision.Follow -> {
+                                if (!seenUrls.add(decision.url)) error("更新包重定向循环，已阻止下载")
+                                decision.url
+                            }
+                            is UpdateIntegrityPolicy.RedirectDecision.Reject -> error(decision.reason)
+                        }
+                    } else {
+                        if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                        val body = resp.body ?: error("服务器响应为空")
+                        val contentLength = body.contentLength()
+                        if (contentLength > expectedSize) error("更新包大小超过声明上限，已阻止下载")
 
-        val declaredLength: Long = try {
-            client.newCall(req).executeCancellable { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                val body = resp.body ?: error("服务器响应为空")
-                val contentLength = body.contentLength()
-                if (contentLength > expectedSize) error("更新包大小超过声明上限，已阻止下载")
-
-                temp.outputStream().use { out ->
-                    body.byteStream().use { input ->
-                        val buf = ByteArray(64 * 1024)
-                        var done = 0L
-                        var lastPct = -2
-                        var lastEmitMs = 0L
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            if (done + n > expectedSize) error("更新包大小超过声明上限，已阻止下载")
-                            out.write(buf, 0, n)
-                            done += n
-                            val pct = if (contentLength > 0) ((done * 100) / contentLength).toInt().coerceIn(0, 100) else -1
-                            val now = System.currentTimeMillis()
-                            val shouldEmit = (pct != lastPct && (now - lastEmitMs >= PROGRESS_THROTTLE_MS || pct == 100)) ||
-                                (contentLength <= 0 && now - lastEmitMs >= PROGRESS_THROTTLE_MS)
-                            if (shouldEmit) {
-                                lastPct = pct
-                                lastEmitMs = now
-                                onProgress(done, contentLength, pct)
+                        temp.outputStream().use { out ->
+                            body.byteStream().use { input ->
+                                val buf = ByteArray(64 * 1024)
+                                var done = 0L
+                                var lastPct = -2
+                                var lastEmitMs = 0L
+                                while (true) {
+                                    coroutineContext.ensureActive()
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    val nextDone = UpdateIntegrityPolicy.addChunk(done, n, expectedSize)
+                                        ?: error("更新包大小超过声明上限，已阻止下载")
+                                    out.write(buf, 0, n)
+                                    done = nextDone
+                                    val pct = if (contentLength > 0) ((done * 100) / contentLength).toInt().coerceIn(0, 100) else -1
+                                    val now = System.currentTimeMillis()
+                                    val shouldEmit = (pct != lastPct && (now - lastEmitMs >= PROGRESS_THROTTLE_MS || pct == 100)) ||
+                                        (contentLength <= 0 && now - lastEmitMs >= PROGRESS_THROTTLE_MS)
+                                    if (shouldEmit) {
+                                        lastPct = pct
+                                        lastEmitMs = now
+                                        onProgress(done, contentLength, pct)
+                                    }
+                                }
                             }
                         }
+                        declaredLength = contentLength
+                        null
                     }
                 }
-                contentLength
+                if (nextUrl == null) break
+                redirects++
+                currentUrl = nextUrl
             }
         } catch (e: Exception) {
             // 取消或失败都别留下半截文件占着缓存
@@ -229,23 +260,17 @@ object ApkUpdater {
             throw e
         }
 
-        // 完整性校验：长度对不上说明传输被截断，这种包装了会失败
+        // 完整性校验：长度和摘要都必须与发布元数据一致。
         val actual = temp.length()
-        if (actual <= 0) {
+        UpdateIntegrityPolicy.verifyDownloaded(
+            actualSize = actual,
+            declaredLength = declaredLength,
+            expectedSize = expectedSize,
+            actualSha256 = if (actual > 0) sha256(temp) else "",
+            expectedSha256 = expectedSha256
+        )?.let { message ->
             temp.delete()
-            error("更新包下载不完整，请重新下载")
-        }
-        if (declaredLength > 0 && actual != declaredLength) {
-            temp.delete()
-            error("更新包下载不完整（$actual/$declaredLength 字节），请重新下载")
-        }
-        if (actual != expectedSize) {
-            temp.delete()
-            error("更新包下载不完整（$actual/$expectedSize 字节），请重新下载")
-        }
-        if (sha256(temp) != expectedSha256) {
-            temp.delete()
-            error("更新包 SHA-256 校验失败，已阻止安装")
+            error(message)
         }
 
         if (target.exists()) target.delete()

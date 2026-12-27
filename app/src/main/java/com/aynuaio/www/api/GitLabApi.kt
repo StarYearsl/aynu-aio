@@ -13,6 +13,11 @@ import java.util.concurrent.TimeUnit
 
 data class GitLabAsset(val name: String, val downloadUrl: String, val sizeBytes: Long, val sha256: String?)
 data class GitLabRelease(val tagName: String, val body: String, val publishedAt: String, val apkAsset: GitLabAsset?)
+internal data class ReleaseDescriptionMetadata(
+    val apkName: String?,
+    val sizeBytes: Long?,
+    val sha256: String?
+)
 
 object GitLabApi {
     private const val BASE = "https://gitlab.com/api/v4/projects/90585645"
@@ -60,8 +65,26 @@ object GitLabApi {
 
     private fun JsonObject.field(name: String) = get(name)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
 
+    /**
+     * GitLab release link objects in production do not include size/sha256; the release
+     * description documents them. Parse those fields and require an APK filename match.
+     */
+    internal fun parseDescriptionMetadata(description: String): ReleaseDescriptionMetadata {
+        val apkName = Regex("(?im)^\\s*-?\\s*APK\\s*[：:]\\s*`?([^`\\r\\n]+\\.apk)`?")
+            .find(description)?.groupValues?.get(1)?.trim()
+            ?.takeIf { it.endsWith(".apk", true) && '/' !in it && '\\' !in it }
+        val size = Regex("(?im)^\\s*-?\\s*大小\\s*[：:]\\s*`?([0-9][0-9,]*)`?\\s*字节")
+            .find(description)?.groupValues?.get(1)?.replace(",", "")?.toLongOrNull()
+        val sha = Regex("(?i)SHA-?256\\s*[：:]\\s*`?([0-9a-f]{64})`?")
+            .find(description)?.groupValues?.get(1)
+            ?.let { UpdateIntegrityPolicy.normalizeSha256(it) }
+        return ReleaseDescriptionMetadata(apkName, size, sha)
+    }
+
     internal fun parseRelease(o: JsonObject): GitLabRelease {
         val tag = o.field("tag_name").also { require(it.isNotBlank()) }
+        val description = o.field("description")
+        val descriptionMeta = parseDescriptionMetadata(description)
         val files = o.getAsJsonObject("assets")?.getAsJsonArray("links")?.mapNotNull { el ->
             val link = el.asJsonObject
             val url = listOf("direct_asset_url", "url").firstNotNullOfOrNull {
@@ -73,13 +96,17 @@ object GitLabApi {
                 .firstOrNull { it.endsWith(".apk", true) && '/' !in it && '\\' !in it }
                 ?: return@mapNotNull null
             if (Regex("(?i)(x86|armeabi|debug)").containsMatchIn(name)) return@mapNotNull null
+            val descriptionMatches = descriptionMeta.apkName != null && descriptionMeta.apkName == name
             val digest = UpdateIntegrityPolicy.normalizeSha256(link.field("digest"))
+                ?: descriptionMeta.sha256?.takeIf { descriptionMatches }
                 ?: return@mapNotNull null
-            val size = link.field("size").toLongOrNull() ?: return@mapNotNull null
+            val size = link.field("size").toLongOrNull()
+                ?: descriptionMeta.sizeBytes?.takeIf { descriptionMatches }
+                ?: return@mapNotNull null
             if (!UpdateIntegrityPolicy.isValidSize(size)) return@mapNotNull null
             GitLabAsset(name, url.toString(), size, digest)
         }.orEmpty()
         val apk = files.firstOrNull { it.name.contains("arm64", true) } ?: files.firstOrNull()
-        return GitLabRelease(tag, o.field("description"), o.field("released_at").take(10), apk)
+        return GitLabRelease(tag, description, o.field("released_at").take(10), apk)
     }
 }
