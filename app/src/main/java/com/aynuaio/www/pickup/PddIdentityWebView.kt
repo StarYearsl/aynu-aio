@@ -21,6 +21,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -28,6 +30,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
@@ -93,6 +97,10 @@ class PddIdentityWebView(
         }
     }
     private val cachedAssets = ConcurrentHashMap<String, ByteArray>()
+    private val bridgeToken: String = run {
+        val bytes = ByteArray(24).also { SecureRandom().nextBytes(it) }
+        Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
 
     private val compatibilityScript: String
     private val loginScript: String
@@ -133,22 +141,22 @@ class PddIdentityWebView(
         compatibilityScript = try {
             val assets = context.assets
             earlyScript() + "\n" +
-                readAsset(assets, "pickup/pdd-same-origin.js") + "\n" +
-                readAsset(assets, "pickup/pdd-section-refresh.js") + "\n" +
-                readAsset(assets, "pickup/pickup-motion.js") + "\n" +
-                readAsset(assets, "pickup/pdd-layout.js") + "\n" +
-                readAsset(assets, "pickup/pdd-card-isolation.js")
+                readBridgeAsset(assets, "pickup/pdd-same-origin.js") + "\n" +
+                readBridgeAsset(assets, "pickup/pdd-section-refresh.js") + "\n" +
+                readBridgeAsset(assets, "pickup/pickup-motion.js") + "\n" +
+                readBridgeAsset(assets, "pickup/pdd-layout.js") + "\n" +
+                readBridgeAsset(assets, "pickup/pdd-card-isolation.js")
         } catch (_: Exception) {
             listener.onStage(generation, PddStage.DEGRADED, "无法读取网页兼容资源，请重新安装")
             ""
         }
         loginScript = try {
-            readAsset(context.assets, "pickup/pdd-qr-login.js")
+            readBridgeAsset(context.assets, "pickup/pdd-qr-login.js")
         } catch (_: Exception) {
             ""
         }
         authObserverScript = try {
-            readAsset(context.assets, "pickup/pdd-auth-observer.js")
+            readBridgeAsset(context.assets, "pickup/pdd-auth-observer.js")
         } catch (_: Exception) {
             ""
         }
@@ -341,77 +349,97 @@ class PddIdentityWebView(
             override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                 val value = message.message() ?: return false
                 if (destroyed) return true
-                if (value.startsWith(PREFIX_QR)) {
-                    if (IdentityUrlPolicy.isPddLoginUrl(url)) {
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - lastQrEmitAt >= 1200L && value.length < 520_000) {
-                            lastQrEmitAt = now
-                            listener.onQrPayload(generation, value.substring(PREFIX_QR.length))
-                        }
-                    }
-                    return true
-                }
-                if (value == PREFIX_QR_ENTRY) {
-                    if (IdentityUrlPolicy.isPddLoginUrl(url)) {
-                        listener.onRequestFullscreen(generation)
-                    }
-                    return true
-                }
-                if (value.startsWith(PREFIX_MODAL)) {
-                    if (IdentityUrlPolicy.isPddLoginUrl(url)) {
-                        loginModalOpen = value.substring(PREFIX_MODAL.length) == "open"
-                        if (loginModalOpen) {
-                            homeRedirectUsed = false
-                            listener.onRequestFullscreen(generation)
-                        }
-                        listener.onStage(
-                            generation,
-                            if (loginModalOpen) PddStage.WAITING_CONFIRMATION else PddStage.NEED_LOGIN,
-                            if (loginModalOpen) "请使用拼多多扫一扫确认" else "使用拼多多扫一扫登录"
-                        )
-                    }
-                    return true
-                }
-                if (value == PREFIX_QR_CONFIRMED) {
-                    if (IdentityUrlPolicy.isPddLoginUrl(url)) {
-                        listener.onStage(generation, PddStage.WAITING_CONFIRMATION, "已扫码，等待官方完成登录…")
-                    }
-                    return true
-                }
-                if (value == PREFIX_AUTH_SETTLED) {
-                    if (PddAuthRecoveryPolicy.shouldEnterIdentityAfterOfficialTicket(url, authSettledHandled)) {
-                        authSettledHandled = true
-                        cancelAuthNavigate()
-                        handler.postDelayed(authNavigateRunnable, 150L)
-                    }
-                    return true
-                }
-                if (value == AUTH_SIGNED_IN) {
-                    if (IdentityUrlPolicy.isPddIdentityUrl(url)) {
-                        signedIn = true
-                        listener.onStage(generation, PddStage.LOADING_IDENTITY, "正在加载官方身份码…")
-                    }
-                    return true
-                }
-                if (value.startsWith(PREFIX_LAYOUT)) {
-                    if (!IdentityUrlPolicy.isPddIdentityUrl(url)) return true
-                    val phase = value.substring(PREFIX_LAYOUT.length)
-                    lastPhase = phase
-                    layoutSourceMode = phase == "source"
-                    applyViewport(!layoutSourceMode)
-                    if (phase == "unavailable" && !lastCodeVisible) {
-                        listener.onStage(generation, PddStage.DEGRADED, "官方身份码页面暂未就绪，请重试")
-                    } else if (phase == "cards" || phase == "loading") {
-                        startVisibilityWatch()
-                    }
-                    return true
-                }
+                // Only accept nonce-wrapped native protocol messages from the official host document.
+                val parsed = PddNativeBridgePolicy.parse(
+                    raw = value,
+                    expectedNonce = bridgeToken,
+                    currentUrl = url,
+                    sourceId = message.sourceId()
+                )
+                if (parsed != null) handleBridgeMessage(parsed)
                 // Swallow all page console output; official console messages are never copied to logs.
                 return true
             }
 
             override fun onPermissionRequest(request: PermissionRequest) {
                 request.deny()
+            }
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            runCatching {
+                WebViewCompat.addWebMessageListener(
+                    this,
+                    PddNativeBridgePolicy.BRIDGE_NAME,
+                    setOf(PddNativeBridgePolicy.ALLOWED_ORIGIN)
+                ) { _, message, sourceOrigin, isMainFrame, _ ->
+                    if (destroyed) return@addWebMessageListener
+                    val parsed = PddNativeBridgePolicy.parse(
+                        raw = message.data,
+                        expectedNonce = bridgeToken,
+                        currentUrl = url,
+                        sourceOrigin = sourceOrigin?.toString(),
+                        isMainFrame = isMainFrame
+                    )
+                    if (parsed != null) handleBridgeMessage(parsed)
+                }
+            }
+        }
+    }
+
+    private fun handleBridgeMessage(message: PddNativeBridgePolicy.Message) {
+        if (destroyed) return
+        when (message.event) {
+            PddNativeBridgePolicy.Event.QR_PAYLOAD -> {
+                if (!IdentityUrlPolicy.isPddLoginUrl(url)) return
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastQrEmitAt >= 1200L) {
+                    lastQrEmitAt = now
+                    listener.onQrPayload(generation, message.payload)
+                }
+            }
+            PddNativeBridgePolicy.Event.QR_ENTRY -> {
+                // Native full-screen is requested only by the native login action, never page script.
+            }
+            PddNativeBridgePolicy.Event.LOGIN_MODAL_OPEN,
+            PddNativeBridgePolicy.Event.LOGIN_MODAL_CLOSED -> {
+                if (!IdentityUrlPolicy.isPddLoginUrl(url)) return
+                loginModalOpen = message.event == PddNativeBridgePolicy.Event.LOGIN_MODAL_OPEN
+                if (loginModalOpen) homeRedirectUsed = false
+                listener.onStage(
+                    generation,
+                    if (loginModalOpen) PddStage.WAITING_CONFIRMATION else PddStage.NEED_LOGIN,
+                    if (loginModalOpen) "请使用拼多多扫一扫确认" else "使用拼多多扫一扫登录"
+                )
+            }
+            PddNativeBridgePolicy.Event.QR_CONFIRMED -> {
+                if (IdentityUrlPolicy.isPddLoginUrl(url)) {
+                    listener.onStage(generation, PddStage.WAITING_CONFIRMATION, "已扫码，等待官方完成登录…")
+                }
+            }
+            PddNativeBridgePolicy.Event.AUTH_SETTLED -> {
+                if (PddAuthRecoveryPolicy.shouldEnterIdentityAfterOfficialTicket(url, authSettledHandled)) {
+                    authSettledHandled = true
+                    cancelAuthNavigate()
+                    handler.postDelayed(authNavigateRunnable, 150L)
+                }
+            }
+            PddNativeBridgePolicy.Event.SIGNED_IN -> {
+                if (IdentityUrlPolicy.isPddIdentityUrl(url)) {
+                    signedIn = true
+                    listener.onStage(generation, PddStage.LOADING_IDENTITY, "正在加载官方身份码…")
+                }
+            }
+            PddNativeBridgePolicy.Event.LAYOUT -> {
+                if (!IdentityUrlPolicy.isPddIdentityUrl(url)) return
+                val phase = message.payload
+                lastPhase = phase
+                layoutSourceMode = phase == "source"
+                applyViewport(!layoutSourceMode)
+                if (phase == "unavailable" && !lastCodeVisible) {
+                    listener.onStage(generation, PddStage.DEGRADED, "官方身份码页面暂未就绪，请重试")
+                } else if (phase == "cards" || phase == "loading") {
+                    startVisibilityWatch()
+                }
             }
         }
     }
@@ -906,14 +934,10 @@ class PddIdentityWebView(
     private fun readAsset(assets: android.content.res.AssetManager, name: String): String =
         assets.open(name).bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
 
+    private fun readBridgeAsset(assets: android.content.res.AssetManager, name: String): String =
+        readAsset(assets, name).replace(PddNativeBridgePolicy.TOKEN_PLACEHOLDER, bridgeToken)
+
     companion object {
-        private const val PREFIX_QR = "__AYNU_PDD_QR__:"
-        private const val PREFIX_MODAL = "__AYNU_PDD_LOGIN_MODAL__:"
-        private const val PREFIX_LAYOUT = "__HANDYCODE_PDD_LAYOUT__:"
-        private const val AUTH_SIGNED_IN = "__HANDYCODE_PDD_AUTH__:signed-in"
-        private const val PREFIX_QR_CONFIRMED = "__AYNU_PDD_QR_CONFIRMED__:1"
-        private const val PREFIX_AUTH_SETTLED = "__AYNU_PDD_AUTH_SETTLED__:1"
-        private const val PREFIX_QR_ENTRY = "__AYNU_PDD_QR_ENTRY__:1"
 
         /**
          * Boolean-only visibility check of the official projected barcode/QR image.

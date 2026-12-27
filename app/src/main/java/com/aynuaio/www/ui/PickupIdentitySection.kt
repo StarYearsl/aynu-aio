@@ -503,6 +503,7 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
     val stage = controller.pdd.stage
     var confirmLogout by remember { mutableStateOf(false) }
     var pendingQr by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var pendingQrConfirm by remember { mutableStateOf<Pair<Long, String>?>(null) }
     val webHolder = remember { arrayOfNulls<PddIdentityWebView>(1) }
     val inlineHolder = remember { arrayOfNulls<FrameLayout>(1) }
     val compactHeight = remember(controller.pddGeneration) { mutableIntStateOf(0) }
@@ -544,6 +545,10 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
         else -> null
     }
 
+    LaunchedEffect(controller.pddGeneration) {
+        pendingQrConfirm = null
+        pendingQr = null
+    }
     DisposableEffect(fullscreenHost) {
         onDispose { fullscreenHost?.destroy() }
     }
@@ -597,14 +602,8 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                                 }
 
                                 override fun onQrPayload(generation: Long, base64Png: String) {
-                                    if (Build.VERSION.SDK_INT < 29 &&
-                                        ContextCompat.checkSelfPermission(ctx, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-                                    ) {
-                                        pendingQr = generation to base64Png
-                                        permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                                    } else {
-                                        controller.handlePddQrPayload(generation, base64Png)
-                                    }
+                                    // Page messages are untrusted hints: require explicit native confirmation.
+                                    pendingQrConfirm = generation to base64Png
                                 }
 
                                 override fun onRequestFullscreen(generation: Long) {
@@ -754,6 +753,34 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
             },
             dismissButton = {
                 TextButton(onClick = { confirmLogout = false }) {
+                    Text("取消", color = AppColors.TextPrimary)
+                }
+            }
+        )
+    }
+
+    pendingQrConfirm?.let { (generation, base64Png) ->
+        AlertDialog(
+            onDismissRequest = { pendingQrConfirm = null },
+            title = { Text("保存二维码并打开拼多多？") },
+            text = { Text("确认后将临时保存刚生成的登录二维码并打开拼多多扫一扫。二维码仅保留约 5 分钟，请勿分享给他人。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingQrConfirm = null
+                    if (Build.VERSION.SDK_INT < 29 &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        pendingQr = generation to base64Png
+                        permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    } else {
+                        controller.handlePddQrPayload(generation, base64Png)
+                    }
+                }) {
+                    Text("继续")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingQrConfirm = null }) {
                     Text("取消", color = AppColors.TextPrimary)
                 }
             }

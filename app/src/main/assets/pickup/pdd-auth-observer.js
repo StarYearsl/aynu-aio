@@ -18,11 +18,19 @@
  var SETTLED = '__AYNU_PDD_AUTH_SETTLED__:1';
  var CONFIRMED = '__AYNU_PDD_QR_CONFIRMED__:1';
  var TICKET_PATH = 'sigerus/auth/ticket';
+ var NATIVE_TOKEN = '__AYNU_PDD_TOKEN__';
  var settledEmitted = false;
  var confirmedEmitted = false;
 
  function emit(message) {
-  try { console.info(message); } catch (e) {}
+  var payload = '__AYNU_PDD_BRIDGE__:' + NATIVE_TOKEN + ':' + message;
+  try {
+   if (window.AynuNativeBridge && typeof window.AynuNativeBridge.postMessage === 'function') {
+    window.AynuNativeBridge.postMessage(payload);
+    return;
+   }
+  } catch (e) {}
+  try { console.info(payload); } catch (e) {}
  }
 
  function parseJsonSafe(text) {

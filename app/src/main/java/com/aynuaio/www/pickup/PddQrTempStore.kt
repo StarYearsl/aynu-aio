@@ -12,6 +12,12 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
 import java.io.IOException
 
 /**
@@ -23,13 +29,21 @@ class PddQrTempStore(private val appContext: Context) {
     private var lastUri: Uri? = null
 
     fun save(base64Png: String): Boolean {
-        if (base64Png.length < 64 || base64Png.length > 512_000) return false
+        if (!PddQrPolicy.isValidBase64Length(base64Png.length)) return false
         var decoded: Bitmap? = null
         var framed: Bitmap? = null
         return try {
             val raw = Base64.decode(base64Png, Base64.DEFAULT)
-            decoded = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return false
-            if (decoded.width < 64 || decoded.height < 64 || decoded.width > 2048 || decoded.height > 2048) return false
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+            if (bounds.outMimeType?.equals("image/png", ignoreCase = true) != true) return false
+            if (!PddQrPolicy.isAcceptableDimensions(bounds.outWidth, bounds.outHeight)) return false
+            val decodeOptions = BitmapFactory.Options().apply {
+                inSampleSize = PddQrPolicy.sampleSizeFor(bounds.outWidth, bounds.outHeight)
+            }
+            decoded = BitmapFactory.decodeByteArray(raw, 0, raw.size, decodeOptions) ?: return false
+            if (!containsQrCode(decoded)) return false
             framed = Bitmap.createBitmap(640, 640, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(framed)
             canvas.drawColor(Color.WHITE)
@@ -72,6 +86,23 @@ class PddQrTempStore(private val appContext: Context) {
         } finally {
             decoded?.recycle()
             framed?.recycle()
+        }
+    }
+
+    private fun containsQrCode(bitmap: Bitmap): Boolean {
+        return try {
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            val source = RGBLuminanceSource(bitmap.width, bitmap.height, pixels)
+            val binary = BinaryBitmap(HybridBinarizer(source))
+            val hints = mapOf(
+                DecodeHintType.TRY_HARDER to true,
+                DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)
+            )
+            QRCodeReader().decode(binary, hints)
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 

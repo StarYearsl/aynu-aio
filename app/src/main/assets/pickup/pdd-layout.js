@@ -2,6 +2,17 @@
  'use strict';
  if (window.top !== window || location.origin !== 'https://m.pinduoduo.net' || location.pathname !== '/mdkd/package') return;
  if (window.HandyPddLayout) return;
+ var NATIVE_TOKEN = '__AYNU_PDD_TOKEN__';
+ function emitNative(message) {
+  var payload = '__AYNU_PDD_BRIDGE__:' + NATIVE_TOKEN + ':' + message;
+  try {
+   if (window.AynuNativeBridge && typeof window.AynuNativeBridge.postMessage === 'function') {
+    window.AynuNativeBridge.postMessage(payload);
+    return;
+   }
+  } catch (e) {}
+  try { console.info(payload); } catch (e) {}
+ }
  var source, shell, backBar, sourceMode = false, openingPhoneManagement = false, touching = false, lastTouch = 0;
  var active = true, pendingParts = 0, projectionTimer = null, sourceObserver;
  var IDENTITY = 1, PARCELS = 2, BOTH = IDENTITY | PARCELS;
@@ -117,7 +128,7 @@
   return darkOverride;
  }
  window.HandyCodeSetDark = setDark;
- function phase(value) { if (lastPhase !== value) { lastPhase = value; console.info('__HANDYCODE_PDD_LAYOUT__:' + value); } }
+ function phase(value) { if (lastPhase !== value) { lastPhase = value; emitNative('__HANDYCODE_PDD_LAYOUT__:' + value); } }
  function css(node, values) { Object.keys(values).forEach(function (key) { node.style.setProperty(key, values[key], 'important'); }); }
  function placeholder(identity) {
   return identity
@@ -359,7 +370,7 @@
    if (!authenticated && (identity || parcels)) {
     authenticated = true;
     shell.querySelector('#hc-logout').hidden = false;
-    console.info('__HANDYCODE_PDD_AUTH__:signed-in');
+    emitNative('__HANDYCODE_PDD_AUTH__:signed-in');
    }
    if (identity && !parcels && !triedPackage && Date.now() - started > 1500) {
     var tab = sourceTab('取快递');

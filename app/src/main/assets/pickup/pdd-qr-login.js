@@ -20,6 +20,17 @@
  var FALLBACK_CLASS = 'aynu-pdd-qrcode-fallback';
  var PREFIX = 'data:image/png;base64,';
  var MAX_BASE64_LEN = 512000;
+ var NATIVE_TOKEN = '__AYNU_PDD_TOKEN__';
+ function emitNative(message) {
+  var payload = '__AYNU_PDD_BRIDGE__:' + NATIVE_TOKEN + ':' + message;
+  try {
+   if (window.AynuNativeBridge && typeof window.AynuNativeBridge.postMessage === 'function') {
+    window.AynuNativeBridge.postMessage(payload);
+    return;
+   }
+  } catch (e) {}
+  try { console.info(payload); } catch (e) {}
+ }
  var cachedStore = null;
  var lastModalOpen = null;
  var hadQrContainer = false;
@@ -148,8 +159,7 @@
  }
 
  function emitQrEntry() {
-  // Boolean-only hint: the native layer opens full-screen before the official QR popup mounts.
-  try { console.info('__AYNU_PDD_QR_ENTRY__:1'); } catch (e) {}
+  emitNative('__AYNU_PDD_QR_ENTRY__:1');
  }
 
  function ensureStyle() {
@@ -212,7 +222,7 @@
     var payload = readQrBase64(activeContainer);
     if (payload && payload.length > 64 && payload.length < MAX_BASE64_LEN) {
      // Only an explicit tap emits the short-lived QR PNG to the native side.
-     console.info('__AYNU_PDD_QR__:' + payload);
+     emitNative('__AYNU_PDD_QR__:' + payload);
     }
    });
    var guide = document.createElement('p');
@@ -251,7 +261,7 @@
   var modalOpen = !!document.querySelector('.qr-code-login-container') || isPhoneContainerOpen();
   if (modalOpen !== lastModalOpen) {
    lastModalOpen = modalOpen;
-   console.info('__AYNU_PDD_LOGIN_MODAL__:' + (modalOpen ? 'open' : 'closed'));
+   emitNative('__AYNU_PDD_LOGIN_MODAL__:' + (modalOpen ? 'open' : 'closed'));
   }
  }
 
