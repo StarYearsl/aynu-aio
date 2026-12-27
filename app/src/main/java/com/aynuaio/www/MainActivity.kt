@@ -3,6 +3,7 @@ package com.aynuaio.www
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -109,6 +110,19 @@ class MainActivity : ComponentActivity() {
             }
 
             val pageAccent = resolvePageAccent(currentTab, lastServiceTab)
+
+            // 使用码（洗澡页）与取件码/取件登录（其他页）界面禁止截屏与最近任务预览。
+            val secureScreen = currentTab == 1 || currentTab == 3
+            DisposableEffect(secureScreen) {
+                if (secureScreen) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                onDispose {
+                    if (secureScreen) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
 
             CircularRevealThemeHost(
                 themePreferenceState = themePreferenceState,

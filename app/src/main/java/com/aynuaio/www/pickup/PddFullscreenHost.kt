@@ -17,8 +17,8 @@ import kotlin.math.max
  * reloaded or recreated when entering, collapsing or reopening full-screen.
  *
  * The top bar is a shared Compose view supplied by the UI layer (same component as
- * Taobao's full-screen bar). No FLAG_SECURE is applied here; foreground screenshots
- * stay available. Recents preview protection is handled by the Activity separately.
+ * Taobao's full-screen bar). Screenshot/recents protection (FLAG_SECURE) is applied
+ * by MainActivity while the sensitive pickup/use-code tabs are active.
  */
 class PddFullscreenHost(private val activity: Activity) {
     private var root: LinearLayout? = null

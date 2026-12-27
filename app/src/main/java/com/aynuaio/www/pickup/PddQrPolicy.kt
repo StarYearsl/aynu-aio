@@ -2,6 +2,7 @@ package com.aynuaio.www.pickup
 
 /** Pure size/pixel limits applied before decoding a Pinduoduo login QR image. */
 object PddQrPolicy {
+    const val FILE_NAME_PREFIX = "aynu_pickup_qr_"
     const val MIN_BASE64_LENGTH = 64
     const val MAX_BASE64_LENGTH = 512_000
     const val MIN_DIMENSION = 64
@@ -14,6 +15,9 @@ object PddQrPolicy {
         width in MIN_DIMENSION..MAX_DIMENSION &&
             height in MIN_DIMENSION..MAX_DIMENSION &&
             width.toLong() * height.toLong() <= MAX_DIMENSION.toLong() * MAX_DIMENSION
+
+    fun isOwnedFileName(name: String?): Boolean =
+        name != null && name.startsWith(FILE_NAME_PREFIX) && name.endsWith(".png")
 
     fun sampleSizeFor(width: Int, height: Int): Int {
         var sample = 1

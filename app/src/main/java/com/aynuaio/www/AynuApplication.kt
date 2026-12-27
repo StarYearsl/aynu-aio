@@ -2,6 +2,7 @@ package com.aynuaio.www
 
 import android.app.Application
 import com.aynuaio.www.api.NetworkModule
+import com.aynuaio.www.pickup.PddQrTempStore
 import com.aynuaio.www.utils.AppLogger
 import com.aynuaio.www.utils.PrefsHelper
 
@@ -18,5 +19,8 @@ class AynuApplication : Application() {
         if (PrefsHelper.isLoggedIn) {
             NetworkModule.restoreFromPrefs()
         }
+        Thread {
+            runCatching { PddQrTempStore(this).cleanupStaleOnStartup() }
+        }.start()
     }
 }

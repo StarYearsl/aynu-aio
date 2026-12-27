@@ -1,5 +1,6 @@
 package com.aynuaio.www.pickup
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
@@ -22,12 +23,14 @@ import java.io.IOException
 
 /**
  * Short-lived QR handoff for the official Pinduoduo scan flow. The image is written
- * only after an explicit user tap and is deleted on return, success, logout or timeout.
- * Nothing is uploaded or kept in app storage.
+ * only after an explicit user tap/confirmation and is deleted on return, success,
+ * logout, timeout or next app startup. Pending URIs are persisted in private storage
+ * so process death or a failed delete cannot orphan an untracked image.
  */
 class PddQrTempStore(private val appContext: Context) {
-    private var lastUri: Uri? = null
+    private val prefs = appContext.getSharedPreferences("pdd_qr_temp", Context.MODE_PRIVATE)
 
+    @Synchronized
     fun save(base64Png: String): Boolean {
         if (!PddQrPolicy.isValidBase64Length(base64Png.length)) return false
         var decoded: Bitmap? = null
@@ -53,7 +56,7 @@ class PddQrTempStore(private val appContext: Context) {
             val resolver = appContext.contentResolver
             delete()
             val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, "aynu_pickup_qr_${System.currentTimeMillis()}.png")
+                put(MediaStore.Images.Media.DISPLAY_NAME, "${PddQrPolicy.FILE_NAME_PREFIX}${System.currentTimeMillis()}.png")
                 put(MediaStore.Images.Media.MIME_TYPE, "image/png")
                 if (Build.VERSION.SDK_INT >= 29) {
                     put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/AynuAio")
@@ -61,6 +64,7 @@ class PddQrTempStore(private val appContext: Context) {
                 }
             }
             val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+            track(uri)
             try {
                 val out = resolver.openOutputStream(uri)
                 if (out == null || !framed.compress(Bitmap.CompressFormat.PNG, 100, out)) {
@@ -72,13 +76,10 @@ class PddQrTempStore(private val appContext: Context) {
                     val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
                     resolver.update(uri, done, null, null)
                 }
-                lastUri = uri
                 true
             } catch (_: Exception) {
-                try {
-                    resolver.delete(uri, null, null)
-                } catch (_: Exception) {
-                }
+                val removed = runCatching { resolver.delete(uri, null, null) > 0 }.getOrDefault(false)
+                if (removed) untrack(uri) else track(uri)
                 false
             }
         } catch (_: Exception) {
@@ -87,6 +88,70 @@ class PddQrTempStore(private val appContext: Context) {
             decoded?.recycle()
             framed?.recycle()
         }
+    }
+
+    @Synchronized
+    fun delete() {
+        val resolver = appContext.contentResolver
+        val remaining = mutableSetOf<String>()
+        for (raw in trackedUris()) {
+            try {
+                val uri = Uri.parse(raw)
+                // delete() 返回 0 表示已经不存在，同样无需继续跟踪。
+                resolver.delete(uri, null, null)
+            } catch (_: Exception) {
+                remaining.add(raw)
+            }
+        }
+        persist(remaining)
+    }
+
+    /**
+     * Called on application startup. Clears tracked URIs and removes any owned
+     * `aynu_pickup_qr_*.png` rows left behind by a killed process. On older Android
+     * versions a missing storage permission simply leaves the row for the next save.
+     */
+    @Synchronized
+    fun cleanupStaleOnStartup() {
+        delete()
+        val resolver = appContext.contentResolver
+        val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME)
+        val selection = "${MediaStore.Images.Media.DISPLAY_NAME} LIKE ?"
+        val args = arrayOf("${PddQrPolicy.FILE_NAME_PREFIX}%")
+        runCatching {
+            resolver.query(collection, projection, selection, args, null)?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(nameCol)
+                    if (!PddQrPolicy.isOwnedFileName(name)) continue
+                    val id = cursor.getLong(idCol)
+                    runCatching { resolver.delete(ContentUris.withAppendedId(collection, id), null, null) }
+                }
+            }
+        }
+    }
+
+    private fun trackedUris(): Set<String> =
+        prefs.getStringSet(KEY_PENDING_URIS, emptySet())?.toSet() ?: emptySet()
+
+    private fun persist(uris: Set<String>) {
+        runCatching {
+            prefs.edit().putStringSet(KEY_PENDING_URIS, uris.toSet()).commit()
+        }
+    }
+
+    private fun track(uri: Uri) {
+        val uris = trackedUris().toMutableSet()
+        uris.add(uri.toString())
+        persist(uris)
+    }
+
+    private fun untrack(uri: Uri) {
+        val uris = trackedUris().toMutableSet()
+        uris.remove(uri.toString())
+        persist(uris)
     }
 
     private fun containsQrCode(bitmap: Bitmap): Boolean {
@@ -106,12 +171,7 @@ class PddQrTempStore(private val appContext: Context) {
         }
     }
 
-    fun delete() {
-        val uri = lastUri ?: return
-        lastUri = null
-        try {
-            appContext.contentResolver.delete(uri, null, null)
-        } catch (_: Exception) {
-        }
+    companion object {
+        private const val KEY_PENDING_URIS = "pendingUris"
     }
 }

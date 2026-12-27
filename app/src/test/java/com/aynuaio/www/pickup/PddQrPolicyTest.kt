@@ -23,6 +23,15 @@ class PddQrPolicyTest {
     }
 
     @Test
+    fun `only owned qr file names are eligible for orphan cleanup`() {
+        assertTrue(PddQrPolicy.isOwnedFileName("aynu_pickup_qr_1700000000000.png"))
+        assertFalse(PddQrPolicy.isOwnedFileName("aynu_pickup_qr_1.jpg"))
+        assertFalse(PddQrPolicy.isOwnedFileName("../aynu_pickup_qr_1.png"))
+        assertFalse(PddQrPolicy.isOwnedFileName("other.png"))
+        assertFalse(PddQrPolicy.isOwnedFileName(null))
+    }
+
+    @Test
     fun `downsamples large images into the pixel budget`() {
         assertEquals(1, PddQrPolicy.sampleSizeFor(512, 512))
         assertEquals(2, PddQrPolicy.sampleSizeFor(2048, 2048))
