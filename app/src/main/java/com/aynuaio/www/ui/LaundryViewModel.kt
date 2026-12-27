@@ -38,9 +38,11 @@ import com.aynuaio.www.model.friendlyWasherName
 import com.aynuaio.www.model.matchWasher
 import com.aynuaio.www.utils.AlipayPayResult
 import com.aynuaio.www.utils.AppLogger
+import com.aynuaio.www.utils.PaymentUrlPolicy
 import com.aynuaio.www.utils.UjingAlipayBridge
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -159,6 +161,9 @@ class LaundryViewModel : ViewModel() {
 
     var orderFlow by mutableStateOf<OrderFlowState>(OrderFlowState.Idle)
         private set
+    data class PayRedirectConfirmation(val targetHost: String, internal val decision: CompletableDeferred<Boolean>)
+    var payRedirectConfirmation by mutableStateOf<PayRedirectConfirmation?>(null)
+        private set
     private var orderFlowJob: Job? = null
     private var detailPollJob: Job? = null
     private var paymentPoller: UjingPaymentPoller? = null
@@ -192,12 +197,28 @@ class LaundryViewModel : ViewModel() {
     }
 
     private fun resetOrderFlowJobs() {
+        payRedirectConfirmation?.decision?.complete(false)
+        payRedirectConfirmation = null
         orderFlowJob?.cancel()
         orderFlowJob = null
         paymentPoller?.close()
         paymentPoller = null
         detailPollJob?.cancel()
         detailPollJob = null
+    }
+
+    fun resolvePayRedirectConfirmation(confirmed: Boolean) {
+        payRedirectConfirmation?.decision?.complete(confirmed)
+    }
+
+    private suspend fun confirmPayRedirect(targetHost: String): Boolean {
+        val pending = PayRedirectConfirmation(targetHost, CompletableDeferred())
+        payRedirectConfirmation = pending
+        return try {
+            pending.decision.await()
+        } finally {
+            if (payRedirectConfirmation === pending) payRedirectConfirmation = null
+        }
     }
 
     /** 同步本地加密存储中的 U净登录态与常用设备（进入主界面或登录弹窗完成后调用）。 */
@@ -1041,14 +1062,21 @@ class LaundryViewModel : ViewModel() {
 
                 when {
                     args.skipPay -> {
-                        onMessage("扣款成功")
+                        onMessage("支付确认中…")
                         pollPaymentUntilConfirmed(token, state, args.channel, pollOrderNo, onMessage)
                     }
                     args.jumpToQuery -> {
+                        onMessage("支付确认中…")
                         pollPaymentUntilConfirmed(token, state, args.channel, pollOrderNo, onMessage)
                     }
                     isF2F && !args.payUrl.isNullOrBlank() -> {
-                        val opened = UjingAlipayBridge.openAlipayF2F(activity, args.payUrl)
+                        val target = args.payUrl
+                        if (!confirmPayRedirect(PaymentUrlPolicy.displayHost(target))) {
+                            orderFlow = state.copy(paying = false, polling = false, error = null)
+                            onMessage("已取消支付")
+                            return@launch
+                        }
+                        val opened = UjingAlipayBridge.openAlipayF2F(activity, target)
                         if (opened) {
                             pollPaymentUntilConfirmed(
                                 token = token,
@@ -1084,10 +1112,16 @@ class LaundryViewModel : ViewModel() {
                         }
                     }
                     !args.payUrl.isNullOrBlank() -> {
+                        val target = args.payUrl
+                        if (!confirmPayRedirect(PaymentUrlPolicy.displayHost(target))) {
+                            orderFlow = state.copy(paying = false, polling = false, error = null)
+                            onMessage("已取消支付")
+                            return@launch
+                        }
                         val opened = if (isF2F) {
-                            UjingAlipayBridge.openAlipayF2F(activity, args.payUrl)
+                            UjingAlipayBridge.openAlipayF2F(activity, target)
                         } else {
-                            UjingAlipayBridge.openExternalPayUrl(activity, args.payUrl)
+                            UjingAlipayBridge.openExternalPayUrl(activity, target)
                         }
                         if (opened) {
                             pollPaymentUntilConfirmed(

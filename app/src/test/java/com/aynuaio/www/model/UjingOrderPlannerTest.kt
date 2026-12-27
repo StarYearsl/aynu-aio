@@ -304,14 +304,19 @@ class UjingOrderPlannerTest {
         assertEquals("2026120222001499999", parsed.tradeNo)
         assertNull(parsed.alipayOrderInfo)
 
-        val scheme = com.aynuaio.www.utils.UjingAlipayBridge.buildAlipayF2FSchemeUrl(parsed.payUrl!!)
+        val scheme = com.aynuaio.www.utils.UjingAlipayBridge.buildAlipayF2FSchemeUrl(parsed.payUrl!!)!!
         assertTrue(scheme.startsWith("alipays://platformapi/startapp?appId=20000067&url="))
         assertTrue(scheme.contains("https%3A%2F%2Fcashier.ujing.online"))
 
-        val directScheme = com.aynuaio.www.utils.UjingAlipayBridge.buildAlipayF2FSchemeUrl(
-            "alipays://platformapi/startapp?appId=20000067&url=abc"
+        val trustedDirect = "alipays://platformapi/startapp?appId=20000067&url=https%3A%2F%2Fqr.alipay.com%2Fpay"
+        assertEquals(trustedDirect, com.aynuaio.www.utils.UjingAlipayBridge.buildAlipayF2FSchemeUrl(trustedDirect))
+
+        assertNull(
+            com.aynuaio.www.utils.UjingAlipayBridge.buildAlipayF2FSchemeUrl(
+                "alipays://platformapi/startapp?appId=20000067&url=https%3A%2F%2Fevil.example%2Fpay"
+            )
         )
-        assertEquals("alipays://platformapi/startapp?appId=20000067&url=abc", directScheme)
+        assertNull(com.aynuaio.www.utils.UjingAlipayBridge.buildAlipayF2FSchemeUrl("http://cashier.ujing.online/pay"))
     }
 
     @Test
@@ -473,6 +478,20 @@ class UjingOrderPlannerTest {
         """.trimIndent()
         val parsedTrusted = UjingPaymentArguments.from(JsonParser.parseString(trustedInPayInfo).asJsonObject, "alipayF2F")
         assertEquals("https://qr.alipay.com/bax123456", parsedTrusted.payUrl)
+
+        val untrustedFields = """
+            {
+              "payInfo": {"jumpURL": "https://evil.example/pay", "h5Url": "http://cashier.ujing.online/pay"},
+              "payUrl": "intent://evil.example/pay#Intent;scheme=https;package=com.eg.android.AlipayGphone;end",
+              "channel": "alipayF2F"
+            }
+        """.trimIndent()
+        assertNull(UjingPaymentArguments.from(JsonParser.parseString(untrustedFields).asJsonObject, "alipayF2F").payUrl)
+
+        val untrustedPayInfoString = """
+            {"payInfo": "https://evil.example/pay", "channel": "alipayF2F"}
+        """.trimIndent()
+        assertNull(UjingPaymentArguments.from(JsonParser.parseString(untrustedPayInfoString).asJsonObject, "alipayF2F").payUrl)
     }
 
     @Test

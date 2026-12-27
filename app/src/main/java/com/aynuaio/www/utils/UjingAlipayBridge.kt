@@ -7,7 +7,6 @@ import android.net.Uri
 import com.alipay.sdk.app.PayTask
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.net.URI
 import java.net.URLEncoder
 
 sealed interface AlipayPayResult {
@@ -29,68 +28,20 @@ sealed interface AlipayPayResult {
  */
 object UjingAlipayBridge {
 
-    private const val ALIPAY_PACKAGE = "com.eg.android.AlipayGphone"
-    private val ALLOWED_INTENT_SCHEMES = setOf("alipays", "alipayqr", "https", "http")
-    private val ALIPAY_ONLY_SCHEMES = setOf("alipays", "alipayqr")
+    private const val ALIPAY_PACKAGE = PaymentUrlPolicy.ALIPAY_PACKAGE
 
     /**
-     * 校验外部浏览器/H5 支付地址：仅允许带有效 host 的 `http://` 或 `https://`，
-     * 阻断 `intent://`、`alipays://`、`file://`、`content://`、`javascript:` 等非 HTTP URI。
+     * 校验外部浏览器/H5 支付地址：仅允许受信任支付域的 `https://` 地址，
+     * 拒绝明文 HTTP、任意域名/端口、userinfo 以及非 HTTP(S) scheme。
      */
-    internal fun isSafeExternalHttpUrl(rawUrl: String): Boolean {
-        val trimmed = rawUrl.trim()
-        if (trimmed.isEmpty()) return false
-        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
-        val scheme = uri.scheme?.lowercase() ?: return false
-        if (scheme != "https" && scheme != "http") return false
-        return !uri.host.isNullOrBlank()
-    }
+    internal fun isSafeExternalHttpUrl(rawUrl: String): Boolean =
+        PaymentUrlPolicy.isTrustedHttpsPayUrl(rawUrl)
 
     /**
-     * 校验 `intent://` URI 是否仅指向支付宝且不含危险 scheme / action / flags（纯函数，可直接单测）。
-     * 运行时还会叠加 `CATEGORY_BROWSABLE` + 清除 `component`/`selector` + 锁定 `ALIPAY_PACKAGE`。
+     * 校验 `intent://` URI 是否仅指向支付宝且目标地址在支付白名单内（纯函数，可直接单测）。
      */
-    internal fun isSafeAlipayIntentUri(rawUri: String): Boolean {
-        val trimmed = rawUri.trim()
-        if (!trimmed.startsWith("intent://", ignoreCase = true)) return false
-        val markerIdx = trimmed.indexOf("#Intent;")
-        val endIdx = if (markerIdx >= 0) trimmed.indexOf(";end", markerIdx) else -1
-        if (markerIdx < 0 || endIdx < 0) return false
-        val fragment = trimmed.substring(markerIdx + "#Intent;".length, endIdx)
-        val tokens = fragment.split(';').filter { it.isNotEmpty() }
-
-        var pkg: String? = null
-        var scheme: String? = null
-        for (token in tokens) {
-            when {
-                token.equals("SEL", ignoreCase = true) -> return false
-                token.startsWith("package=", ignoreCase = true) -> {
-                    pkg = token.substringAfter('=').trim()
-                }
-                token.startsWith("scheme=", ignoreCase = true) -> {
-                    scheme = token.substringAfter('=').trim().lowercase()
-                }
-                token.startsWith("component=", ignoreCase = true) -> {
-                    // 拒绝显式指定内部或第三方任意 ComponentName 的重定向
-                    return false
-                }
-                token.startsWith("action=", ignoreCase = true) -> {
-                    val action = token.substringAfter('=').trim()
-                    if (action != Intent.ACTION_VIEW) return false
-                }
-                token.startsWith("launchFlags=", ignoreCase = true) -> {
-                    // 拒绝通过 URI 注入自定义 Activity flags
-                    return false
-                }
-            }
-        }
-
-        if (scheme != null && scheme !in ALLOWED_INTENT_SCHEMES) return false
-        if (!pkg.isNullOrEmpty()) {
-            return pkg == ALIPAY_PACKAGE
-        }
-        return scheme != null && scheme in ALIPAY_ONLY_SCHEMES
-    }
+    internal fun isSafeAlipayIntentUri(rawUri: String): Boolean =
+        PaymentUrlPolicy.isTrustedAlipayIntentUri(rawUri)
 
     fun isAlipayInstalled(context: Context): Boolean = runCatching {
         context.packageManager.getPackageInfo(ALIPAY_PACKAGE, 0)
@@ -120,16 +71,19 @@ object UjingAlipayBridge {
 
     /**
      * 构造支付宝当面付客户端容器 scheme：
-     * - 已是 `alipays://` 或 `intent://` 则原样返回；
-     * - `http(s)://` H5 收银台地址按官方 `appId=20000067` 包裹拉起支付宝内置浏览器执行 `ap.tradePay`。
+     * - 已通过白名单校验的 `alipays://` / `intent://` 才原样返回；
+     * - 仅受信任 `https://` H5 收银台地址按官方 `appId=20000067` 包裹拉起支付宝内置浏览器。
+     * 不合法目标返回 null，调用方必须拒绝打开。
      */
-    internal fun buildAlipayF2FSchemeUrl(rawUrl: String): String {
+    internal fun buildAlipayF2FSchemeUrl(rawUrl: String): String? {
         val trimmed = rawUrl.trim()
-        if (trimmed.startsWith("alipays://", ignoreCase = true) ||
-            trimmed.startsWith("intent://", ignoreCase = true)
-        ) {
-            return trimmed
+        if (trimmed.startsWith("alipays://", ignoreCase = true)) {
+            return trimmed.takeIf { PaymentUrlPolicy.isTrustedAlipaysUri(it) }
         }
+        if (trimmed.startsWith("intent://", ignoreCase = true)) {
+            return trimmed.takeIf { PaymentUrlPolicy.isTrustedAlipayIntentUri(it) }
+        }
+        if (!PaymentUrlPolicy.isTrustedHttpsPayUrl(trimmed)) return null
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
         return "alipays://platformapi/startapp?appId=20000067&url=$encoded"
     }
@@ -158,6 +112,7 @@ object UjingAlipayBridge {
                 }
                 val pkg = intent.`package`
                 if (pkg != null && pkg != ALIPAY_PACKAGE) return@runCatching false
+                if (!isSafeAlipayIntentUri(trimmed)) return@runCatching false
                 intent.action = Intent.ACTION_VIEW
                 intent.setPackage(ALIPAY_PACKAGE)
                 intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
@@ -171,6 +126,10 @@ object UjingAlipayBridge {
         }
 
         val schemeUrl = buildAlipayF2FSchemeUrl(trimmed)
+        if (schemeUrl == null) {
+            AppLogger.w("ALIPAY_F2F 已拦截不受信任的支付目标")
+            return false
+        }
         if (schemeUrl.startsWith("alipays://", ignoreCase = true)) {
             val openedByPackage = runCatching {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(schemeUrl))

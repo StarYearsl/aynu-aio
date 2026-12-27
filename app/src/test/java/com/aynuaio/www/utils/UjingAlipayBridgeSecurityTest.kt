@@ -55,13 +55,44 @@ class UjingAlipayBridgeSecurityTest {
     }
 
     @Test
-    fun `external pay url only allows http and https with valid host`() {
+    fun `external pay url only allows trusted https payment hosts`() {
         assertTrue(UjingAlipayBridge.isSafeExternalHttpUrl("https://cashier.ujing.online/h5/pay?id=1"))
-        assertTrue(UjingAlipayBridge.isSafeExternalHttpUrl("http://example.com/pay"))
+        assertTrue(UjingAlipayBridge.isSafeExternalHttpUrl("https://qr.alipay.com/bax123"))
+        assertTrue(UjingAlipayBridge.isSafeExternalHttpUrl("https://pay.ujing.com.cn/cashier"))
+        assertFalse(UjingAlipayBridge.isSafeExternalHttpUrl("http://cashier.ujing.online/pay"))
+        assertFalse(UjingAlipayBridge.isSafeExternalHttpUrl("https://example.com/pay"))
+        assertFalse(UjingAlipayBridge.isSafeExternalHttpUrl("https://evil-ujing.online/pay"))
+        assertFalse(UjingAlipayBridge.isSafeExternalHttpUrl("https://ujing.online.evil.example/pay"))
+        assertFalse(UjingAlipayBridge.isSafeExternalHttpUrl("https://user:pass@cashier.ujing.online/pay"))
+        assertFalse(UjingAlipayBridge.isSafeExternalHttpUrl("https://cashier.ujing.online:8443/pay"))
         assertFalse(UjingAlipayBridge.isSafeExternalHttpUrl("alipays://platformapi/startapp?appId=20000067"))
         assertFalse(UjingAlipayBridge.isSafeExternalHttpUrl("intent://evil#Intent;end"))
         assertFalse(UjingAlipayBridge.isSafeExternalHttpUrl("file:///etc/passwd"))
         assertFalse(UjingAlipayBridge.isSafeExternalHttpUrl("javascript:alert(1)"))
         assertFalse(UjingAlipayBridge.isSafeExternalHttpUrl("https:///no-host"))
+    }
+
+    @Test
+    fun `intent https target is restricted to trusted payment hosts`() {
+        val trusted = "intent://qr.alipay.com/bax123#Intent;scheme=https;package=com.eg.android.AlipayGphone;end"
+        val evil = "intent://evil.example/pay#Intent;scheme=https;package=com.eg.android.AlipayGphone;end"
+        val plainHttp = "intent://qr.alipay.com/pay#Intent;scheme=http;package=com.eg.android.AlipayGphone;end"
+        assertTrue(UjingAlipayBridge.isSafeAlipayIntentUri(trusted))
+        assertFalse(UjingAlipayBridge.isSafeAlipayIntentUri(evil))
+        assertFalse(UjingAlipayBridge.isSafeAlipayIntentUri(plainHttp))
+    }
+
+    @Test
+    fun `alipays scheme validates appId and nested url host`() {
+        assertTrue(PaymentUrlPolicy.isTrustedAlipaysUri(
+            "alipays://platformapi/startapp?appId=20000067&url=https%3A%2F%2Fqr.alipay.com%2Fpay"
+        ))
+        assertFalse(PaymentUrlPolicy.isTrustedAlipaysUri(
+            "alipays://platformapi/startapp?appId=20000067&url=https%3A%2F%2Fevil.example%2Fpay"
+        ))
+        assertFalse(PaymentUrlPolicy.isTrustedAlipaysUri(
+            "alipays://platformapi/startapp?appId=99999999&url=https%3A%2F%2Fqr.alipay.com%2Fpay"
+        ))
+        assertFalse(PaymentUrlPolicy.isTrustedAlipaysUri("alipays://evil/startapp?appId=20000067"))
     }
 }

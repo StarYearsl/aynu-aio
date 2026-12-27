@@ -210,6 +210,24 @@ internal fun LaundryOrderFlowDialog(
             }
         )
     }
+
+    viewModel.payRedirectConfirmation?.let { pending ->
+        ScreenCenteredAlertDialog(
+            onDismissRequest = { viewModel.resolvePayRedirectConfirmation(false) },
+            title = { Text("确认支付跳转", fontWeight = FontWeight.Bold) },
+            text = { Text("即将跳转到 ${pending.targetHost} 完成支付，请确认目标可信后再继续。") },
+            confirmButton = {
+                TextButton(onClick = { viewModel.resolvePayRedirectConfirmation(true) }) {
+                    Text("继续支付")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.resolvePayRedirectConfirmation(false) }) {
+                    Text("取消")
+                }
+            }
+        )
+    }
 }
 
 @Composable

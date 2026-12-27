@@ -8,8 +8,8 @@ import com.aynuaio.www.api.optJsonArray
 import com.aynuaio.www.api.optJsonObject
 import com.aynuaio.www.api.optLongOrNull
 import com.aynuaio.www.api.optStringOrNull
+import com.aynuaio.www.utils.PaymentUrlPolicy
 import com.google.gson.JsonObject
-import java.net.URI
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -570,28 +570,14 @@ data class UjingPaymentArguments(
             if (obj == null) return null
             for (k in PREFERRED_URL_KEYS) {
                 val v = obj.optStringOrNull(k)?.trim()
-                if (!v.isNullOrEmpty() && v.isSchemeOrHttpUrl()) return v
+                if (!v.isNullOrEmpty() && PaymentUrlPolicy.isTrustedPaymentUrl(v)) return v
             }
             return null
         }
 
-        private val TRUSTED_PAY_HOSTS = listOf(
-            "alipay.com",
-            "alipaydev.com",
-            "ujing.online",
-            "ujing.com.cn"
-        )
-
-        private fun String.isTrustedHttpsPayUrl(): Boolean {
-            val uri = runCatching { URI(this) }.getOrNull() ?: return false
-            if (!uri.scheme.equals("https", ignoreCase = true)) return false
-            val host = uri.host?.lowercase(Locale.ROOT) ?: return false
-            return TRUSTED_PAY_HOSTS.any { allowed -> host == allowed || host.endsWith(".$allowed") }
-        }
-
         /**
          * 仅在 `payInfo` 对象内部做兜底扫描（不盲扫顶层 `data`，避免误抓帮助文档/图标/广告链接），
-         * 且只接受 `alipays://`、`intent://` 或受信任支付域名的 `https://` 地址。
+         * 且只接受通过支付白名单校验的 `alipays://`、`intent://` 或 `https://` 地址。
          */
         private fun scanSafePayInfoUrl(obj: JsonObject?, depth: Int = 0): String? {
             if (obj == null || depth > 2) return null
@@ -600,10 +586,9 @@ data class UjingPaymentArguments(
                 if (el == null || el.isJsonNull) continue
                 if (el.isJsonPrimitive && el.asJsonPrimitive.isString) {
                     val s = el.asString.trim()
+                    if (!PaymentUrlPolicy.isTrustedPaymentUrl(s)) continue
                     if (s.startsWith("alipays://", true) || s.startsWith("intent://", true)) return s
-                    if (httpsFallback == null && s.isTrustedHttpsPayUrl()) {
-                        httpsFallback = s
-                    }
+                    if (httpsFallback == null) httpsFallback = s
                 } else if (el.isJsonObject) {
                     val nested = scanSafePayInfoUrl(el.asJsonObject, depth + 1)
                     if (nested != null) {
@@ -642,7 +627,7 @@ data class UjingPaymentArguments(
             val payInfoStr = data.optStringOrNull("payInfo")?.trim()
             val payload = payInfoObj ?: data
 
-            val urlFromPayInfoStr = payInfoStr?.takeIf { it.isSchemeOrHttpUrl() }
+            val urlFromPayInfoStr = payInfoStr?.takeIf { PaymentUrlPolicy.isTrustedHttpsPayUrl(it) }
             val payUrl = urlFromPayInfoStr
                 ?: findPreferredUrl(payInfoObj)
                 ?: findPreferredUrl(data)
