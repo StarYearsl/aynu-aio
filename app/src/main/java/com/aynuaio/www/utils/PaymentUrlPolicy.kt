@@ -2,6 +2,7 @@ package com.aynuaio.www.utils
 
 import java.net.URI
 import java.net.URLDecoder
+import java.net.URLEncoder
 import java.util.Locale
 
 /** Strict allowlist for payment targets the client is allowed to open. */
@@ -9,18 +10,41 @@ object PaymentUrlPolicy {
     const val ALIPAY_PACKAGE = "com.eg.android.AlipayGphone"
     const val ALIPAY_F2F_APP_ID = "20000067"
 
+    enum class TargetKind { HTTPS, ALIPAYS, ALIPAY_INTENT_HTTPS }
+
+    data class TrustedTarget(
+        val rawUrl: String,
+        val displayHost: String,
+        val kind: TargetKind
+    )
+
     private val TRUSTED_PAY_HOSTS = listOf(
         "alipay.com",
         "alipaydev.com",
         "ujing.online",
         "ujing.com.cn"
     )
+    private val ALIPAYS_ALLOWED_PARAMS = setOf("appid", "url")
 
     private fun clean(raw: String): String? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty() || trimmed.length > 8192) return null
         if (trimmed.any { it.isISOControl() || it.isWhitespace() }) return null
         return trimmed
+    }
+
+    fun resolveTrustedTarget(raw: String): TrustedTarget? {
+        val trimmed = clean(raw) ?: return null
+        if (trimmed.startsWith("intent://", ignoreCase = true)) return resolveIntent(trimmed)
+        if (trimmed.startsWith("alipays://", ignoreCase = true)) {
+            val canonical = canonicalAlipays(trimmed) ?: return null
+            return TrustedTarget(canonical, alipaysDisplayHost(canonical), TargetKind.ALIPAYS)
+        }
+        if (isTrustedHttpsPayUrl(trimmed)) {
+            val host = httpsHost(trimmed) ?: return null
+            return TrustedTarget(trimmed, host, TargetKind.HTTPS)
+        }
+        return null
     }
 
     fun isTrustedHttpsPayUrl(raw: String): Boolean {
@@ -39,33 +63,39 @@ object PaymentUrlPolicy {
 
     fun isTrustedAlipaysUri(raw: String): Boolean {
         val trimmed = clean(raw) ?: return false
-        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
-        return isTrustedAlipaysUri(uri)
+        return canonicalAlipays(trimmed) != null
     }
 
-    private fun isTrustedAlipaysUri(uri: URI): Boolean {
-        if (!uri.scheme.equals("alipays", ignoreCase = true)) return false
-        if (uri.rawUserInfo != null) return false
-        if (uri.port != -1) return false
-        if (!uri.host.equals("platformapi", ignoreCase = true)) return false
-        if (uri.path != "/startapp") return false
-        val params = parseQuery(uri.rawQuery) ?: return false
-        if (params["appid"] != ALIPAY_F2F_APP_ID) return false
-        for ((key, value) in params) {
-            if (key.equals("url", ignoreCase = true) && !isTrustedHttpsPayUrl(value)) return false
-        }
-        return true
+    private fun canonicalAlipays(trimmed: String): String? {
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("alipays", ignoreCase = true)) return null
+        if (uri.rawUserInfo != null) return null
+        if (uri.port != -1) return null
+        if (!uri.host.equals("platformapi", ignoreCase = true)) return null
+        if (uri.path != "/startapp") return null
+        val params = parseStrictQuery(uri.rawQuery) ?: return null
+        if (params.keys != ALIPAYS_ALLOWED_PARAMS) return null
+        if (params["appid"] != ALIPAY_F2F_APP_ID) return null
+        val nestedUrl = params["url"] ?: return null
+        if (!isTrustedHttpsPayUrl(nestedUrl)) return null
+        val encoded = URLEncoder.encode(nestedUrl, "UTF-8").replace("+", "%20")
+        return "alipays://platformapi/startapp?appId=$ALIPAY_F2F_APP_ID&url=$encoded"
     }
 
-    fun isTrustedAlipayIntentUri(raw: String): Boolean {
-        val trimmed = raw.trim()
-        if (!trimmed.startsWith("intent://", ignoreCase = true)) return false
-        if (trimmed.length > 8192 || trimmed.any { it.isISOControl() || it.isWhitespace() }) return false
+    fun isTrustedAlipayIntentUri(raw: String): Boolean = resolveIntent(raw.trim()) != null
+
+    private fun resolveIntent(trimmed: String): TrustedTarget? {
+        if (!trimmed.startsWith("intent://", ignoreCase = true)) return null
+        if (trimmed.length > 8192 || trimmed.any { it.isISOControl() || it.isWhitespace() }) return null
         val markerIdx = trimmed.indexOf("#Intent;")
-        val endIdx = if (markerIdx >= 0) trimmed.indexOf(";end", markerIdx) else -1
-        if (markerIdx < 0 || endIdx < 0) return false
+        if (markerIdx < 0) return null
+        val endMarker = ";end"
+        val endIdx = trimmed.indexOf(endMarker, markerIdx)
+        if (endIdx < 0) return null
+        // Reject trailing data after the intent fragment so no ambiguity can reach Intent.parseUri.
+        if (endIdx + endMarker.length != trimmed.length) return null
         val data = trimmed.substring("intent://".length, markerIdx)
-        if (data.isEmpty() || data.any { it.isISOControl() || it.isWhitespace() }) return false
+        if (data.isEmpty() || data.any { it.isISOControl() || it.isWhitespace() } || '#' in data) return null
         val fragment = trimmed.substring(markerIdx + "#Intent;".length, endIdx)
         val tokens = fragment.split(';').filter { it.isNotEmpty() }
 
@@ -73,81 +103,67 @@ object PaymentUrlPolicy {
         var scheme: String? = null
         for (token in tokens) {
             when {
-                token.equals("SEL", ignoreCase = true) -> return false
+                token.equals("SEL", ignoreCase = true) -> return null
                 token.startsWith("package=", ignoreCase = true) -> {
+                    if (pkg != null) return null
                     pkg = token.substringAfter('=').trim()
                 }
                 token.startsWith("scheme=", ignoreCase = true) -> {
+                    if (scheme != null) return null
                     scheme = token.substringAfter('=').trim().lowercase(Locale.ROOT)
                 }
-                token.startsWith("component=", ignoreCase = true) -> return false
                 token.startsWith("action=", ignoreCase = true) -> {
-                    if (token.substringAfter('=').trim() != "android.intent.action.VIEW") return false
+                    if (token.substringAfter('=').trim() != "android.intent.action.VIEW") return null
                 }
-                token.startsWith("launchFlags=", ignoreCase = true) -> return false
+                // Any component, selector, launch flag, extra or unsupported token is rejected.
+                else -> return null
             }
         }
 
-        if (!pkg.isNullOrEmpty() && pkg != ALIPAY_PACKAGE) return false
+        if (pkg != null && pkg != ALIPAY_PACKAGE) return null
         return when (scheme) {
             "https" -> {
-                if (pkg.isNullOrEmpty()) return false
-                isTrustedHttpsPayUrl("https://$data")
+                if (pkg == null) return null
+                val target = "https://$data"
+                val host = httpsHost(target) ?: return null
+                if (!isTrustedHttpsPayUrl(target)) return null
+                TrustedTarget(target, host, TargetKind.ALIPAY_INTENT_HTTPS)
             }
             "alipays" -> {
-                val target = "alipays://$data"
-                isTrustedAlipaysUri(target)
+                val canonical = canonicalAlipays("alipays://$data") ?: return null
+                TrustedTarget(canonical, alipaysDisplayHost(canonical), TargetKind.ALIPAYS)
             }
-            "http", null -> false
-            else -> false
+            else -> null
         }
     }
 
-    fun isTrustedPaymentUrl(raw: String): Boolean =
-        isTrustedHttpsPayUrl(raw) || isTrustedAlipaysUri(raw) || isTrustedAlipayIntentUri(raw)
+    fun isTrustedPaymentUrl(raw: String): Boolean = resolveTrustedTarget(raw) != null
 
-    fun displayHost(raw: String): String {
-        val trimmed = raw.trim()
-        runCatching { URI(trimmed) }.getOrNull()?.let { uri ->
-            if (uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) {
-                uri.host?.takeIf { it.isNotBlank() }?.let { return it.lowercase(Locale.ROOT) }
-            }
-            if (uri.scheme.equals("alipays", true)) {
-                val nested = parseQuery(uri.rawQuery)?.entries
-                    ?.firstOrNull { it.key.equals("url", true) }?.value
-                    ?.let { runCatching { URI(it).host }.getOrNull() }
-                if (!nested.isNullOrBlank()) return nested.lowercase(Locale.ROOT)
-                return "支付宝"
-            }
-            if (uri.scheme.equals("intent", true)) {
-                val text = trimmed
-                val marker = text.indexOf("#Intent;")
-                val end = if (marker >= 0) text.indexOf(";end", marker) else -1
-                if (marker > 0 && end > marker) {
-                    val data = text.substring("intent://".length, marker)
-                    val scheme = Regex("(?i)(?:^|;)scheme=([^;]+)").find(text.substring(marker))?.groupValues?.get(1)
-                        ?.trim()?.lowercase(Locale.ROOT)
-                    val target = if (scheme == "https") "https://$data" else "$scheme://$data"
-                    runCatching { URI(target).host }.getOrNull()?.takeIf { it.isNotBlank() }
-                        ?.let { return it.lowercase(Locale.ROOT) }
-                    if (scheme == "alipays") return "支付宝"
-                }
-            }
-        }
-        return "未知目标"
+    fun displayHost(raw: String): String = resolveTrustedTarget(raw)?.displayHost ?: "未知目标"
+
+    private fun httpsHost(raw: String): String? =
+        runCatching { URI(raw).host }.getOrNull()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }
+
+    private fun alipaysDisplayHost(canonical: String): String {
+        val uri = runCatching { URI(canonical) }.getOrNull() ?: return "未知目标"
+        val nested = parseStrictQuery(uri.rawQuery)?.get("url") ?: return "未知目标"
+        return httpsHost(nested) ?: "未知目标"
     }
 
-    private fun parseQuery(rawQuery: String?): Map<String, String>? {
-        if (rawQuery.isNullOrEmpty()) return emptyMap()
+    private fun parseStrictQuery(rawQuery: String?): Map<String, String>? {
+        if (rawQuery.isNullOrEmpty()) return null
         val result = LinkedHashMap<String, String>()
         for (pair in rawQuery.split('&')) {
-            if (pair.isEmpty()) continue
+            if (pair.isEmpty()) return null
             val idx = pair.indexOf('=')
-            val rawKey = if (idx >= 0) pair.substring(0, idx) else pair
-            val rawValue = if (idx >= 0) pair.substring(idx + 1) else ""
+            if (idx <= 0 || idx == pair.length - 1) return null
+            val rawKey = pair.substring(0, idx)
+            val rawValue = pair.substring(idx + 1)
             val key = runCatching { URLDecoder.decode(rawKey, "UTF-8") }.getOrNull() ?: return null
             val value = runCatching { URLDecoder.decode(rawValue, "UTF-8") }.getOrNull() ?: return null
-            result[key.lowercase(Locale.ROOT)] = value
+            val normalizedKey = key.lowercase(Locale.ROOT)
+            if (normalizedKey.isEmpty() || result.containsKey(normalizedKey)) return null
+            result[normalizedKey] = value
         }
         return result
     }

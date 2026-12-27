@@ -1070,13 +1070,19 @@ class LaundryViewModel : ViewModel() {
                         pollPaymentUntilConfirmed(token, state, args.channel, pollOrderNo, onMessage)
                     }
                     isF2F && !args.payUrl.isNullOrBlank() -> {
-                        val target = args.payUrl
-                        if (!confirmPayRedirect(PaymentUrlPolicy.displayHost(target))) {
+                        val target = PaymentUrlPolicy.resolveTrustedTarget(args.payUrl)
+                        if (target == null) {
+                            val msg = "支付目标不受信任，已阻止跳转"
+                            orderFlow = state.copy(paying = false, polling = false, error = msg)
+                            onMessage(msg)
+                            return@launch
+                        }
+                        if (!confirmPayRedirect(target.displayHost)) {
                             orderFlow = state.copy(paying = false, polling = false, error = null)
                             onMessage("已取消支付")
                             return@launch
                         }
-                        val opened = UjingAlipayBridge.openAlipayF2F(activity, target)
+                        val opened = UjingAlipayBridge.openAlipayF2F(activity, target.rawUrl)
                         if (opened) {
                             pollPaymentUntilConfirmed(
                                 token = token,
@@ -1112,16 +1118,22 @@ class LaundryViewModel : ViewModel() {
                         }
                     }
                     !args.payUrl.isNullOrBlank() -> {
-                        val target = args.payUrl
-                        if (!confirmPayRedirect(PaymentUrlPolicy.displayHost(target))) {
+                        val target = PaymentUrlPolicy.resolveTrustedTarget(args.payUrl)
+                        if (target == null) {
+                            val msg = "支付目标不受信任，已阻止跳转"
+                            orderFlow = state.copy(paying = false, polling = false, error = msg)
+                            onMessage(msg)
+                            return@launch
+                        }
+                        if (!confirmPayRedirect(target.displayHost)) {
                             orderFlow = state.copy(paying = false, polling = false, error = null)
                             onMessage("已取消支付")
                             return@launch
                         }
                         val opened = if (isF2F) {
-                            UjingAlipayBridge.openAlipayF2F(activity, target)
+                            UjingAlipayBridge.openAlipayF2F(activity, target.rawUrl)
                         } else {
-                            UjingAlipayBridge.openExternalPayUrl(activity, target)
+                            UjingAlipayBridge.openExternalPayUrl(activity, target.rawUrl)
                         }
                         if (opened) {
                             pollPaymentUntilConfirmed(

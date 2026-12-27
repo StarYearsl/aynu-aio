@@ -75,77 +75,49 @@ object UjingAlipayBridge {
      * - 仅受信任 `https://` H5 收银台地址按官方 `appId=20000067` 包裹拉起支付宝内置浏览器。
      * 不合法目标返回 null，调用方必须拒绝打开。
      */
-    internal fun buildAlipayF2FSchemeUrl(rawUrl: String): String? {
-        val trimmed = rawUrl.trim()
-        if (trimmed.startsWith("alipays://", ignoreCase = true)) {
-            return trimmed.takeIf { PaymentUrlPolicy.isTrustedAlipaysUri(it) }
+    internal data class AlipayLaunchSpec(val dataUri: String, val packageName: String)
+
+    internal fun buildAlipayLaunchSpec(rawUrl: String): AlipayLaunchSpec? {
+        val target = PaymentUrlPolicy.resolveTrustedTarget(rawUrl) ?: return null
+        val dataUri = when (target.kind) {
+            PaymentUrlPolicy.TargetKind.HTTPS -> {
+                val encoded = URLEncoder.encode(target.rawUrl, "UTF-8").replace("+", "%20")
+                "alipays://platformapi/startapp?appId=${PaymentUrlPolicy.ALIPAY_F2F_APP_ID}&url=$encoded"
+            }
+            PaymentUrlPolicy.TargetKind.ALIPAYS,
+            PaymentUrlPolicy.TargetKind.ALIPAY_INTENT_HTTPS -> target.rawUrl
         }
-        if (trimmed.startsWith("intent://", ignoreCase = true)) {
-            return trimmed.takeIf { PaymentUrlPolicy.isTrustedAlipayIntentUri(it) }
-        }
-        if (!PaymentUrlPolicy.isTrustedHttpsPayUrl(trimmed)) return null
-        val encoded = URLEncoder.encode(trimmed, "UTF-8")
-        return "alipays://platformapi/startapp?appId=20000067&url=$encoded"
+        return AlipayLaunchSpec(dataUri, ALIPAY_PACKAGE)
     }
 
+    internal fun buildAlipayF2FSchemeUrl(rawUrl: String): String? = buildAlipayLaunchSpec(rawUrl)?.dataUri
+
     /**
-     * 拉起支付宝当面付（`alipayF2F`）：优先通过 `alipays://platformapi/startapp?appId=20000067&url=...`
-     * 打开支付宝客户端收银台，未安装或失败时降级系统浏览器打开 H5（`startAppOrH5`）。
+     * 拉起支付宝当面付（`alipayF2F`）：使用经白名单解析的规范目标构造全新 Intent，
+     * 绝不再把原始 intent:// 字符串（含潜在 extras）交给 Android 解析。
      */
     fun openAlipayF2F(context: Context, rawUrl: String): Boolean {
         val trimmed = rawUrl.trim()
         if (trimmed.isEmpty()) return false
-
-        if (trimmed.startsWith("intent://", ignoreCase = true)) {
-            if (!isSafeAlipayIntentUri(trimmed)) {
-                AppLogger.w("ALIPAY_F2F 已拦截不安全的 intent:// URI")
-                return false
-            }
-            val ok = runCatching {
-                val intent = Intent.parseUri(trimmed, Intent.URI_INTENT_SCHEME).apply {
-                    addCategory(Intent.CATEGORY_BROWSABLE)
-                    component = null
-                    selector = null
-                }
-                if (intent.action != null && intent.action != Intent.ACTION_VIEW) {
-                    return@runCatching false
-                }
-                val pkg = intent.`package`
-                if (pkg != null && pkg != ALIPAY_PACKAGE) return@runCatching false
-                if (!isSafeAlipayIntentUri(trimmed)) return@runCatching false
-                intent.action = Intent.ACTION_VIEW
-                intent.setPackage(ALIPAY_PACKAGE)
-                intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                context.startActivity(intent)
-                true
-            }.getOrDefault(false)
-            if (ok) {
-                AppLogger.i("ALIPAY_F2F 已通过 intent:// 拉起")
-                return true
-            }
-        }
-
-        val schemeUrl = buildAlipayF2FSchemeUrl(trimmed)
-        if (schemeUrl == null) {
+        val spec = buildAlipayLaunchSpec(trimmed)
+        if (spec == null) {
             AppLogger.w("ALIPAY_F2F 已拦截不受信任的支付目标")
             return false
         }
-        if (schemeUrl.startsWith("alipays://", ignoreCase = true)) {
-            val openedByPackage = runCatching {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(schemeUrl))
-                    .addCategory(Intent.CATEGORY_BROWSABLE)
-                    .setPackage(ALIPAY_PACKAGE)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
-                true
-            }.getOrDefault(false)
-            if (openedByPackage) {
-                AppLogger.i("ALIPAY_F2F 已拉起支付宝客户端 (20000067)")
-                return true
-            }
+        val openedByPackage = runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(spec.dataUri))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .setPackage(spec.packageName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (openedByPackage) {
+            AppLogger.i("ALIPAY_F2F 已拉起支付宝客户端")
+            return true
         }
 
-        if (isSafeExternalHttpUrl(trimmed)) {
+        if (trimmed.startsWith("https://", ignoreCase = true) && isSafeExternalHttpUrl(trimmed)) {
             val h5Ok = openExternalPayUrl(context, trimmed)
             AppLogger.i("ALIPAY_F2F 降级 H5 打开 result=$h5Ok")
             return h5Ok

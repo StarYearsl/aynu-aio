@@ -1,5 +1,6 @@
 package com.aynuaio.www.utils
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -9,9 +10,9 @@ class UjingAlipayBridgeSecurityTest {
     @Test
     fun `allows safe alipay intent uris`() {
         val withAlipayPkg =
-            "intent://platformapi/startapp?appId=20000067#Intent;scheme=alipays;package=com.eg.android.AlipayGphone;end"
+            "intent://platformapi/startapp?appId=20000067&url=https%3A%2F%2Fqr.alipay.com%2Fpay#Intent;scheme=alipays;package=com.eg.android.AlipayGphone;end"
         val withAlipaySchemeOnly =
-            "intent://platformapi/startapp?appId=20000067#Intent;scheme=alipays;end"
+            "intent://platformapi/startapp?appId=20000067&url=https%3A%2F%2Fqr.alipay.com%2Fpay#Intent;scheme=alipays;end"
 
         assertTrue(UjingAlipayBridge.isSafeAlipayIntentUri(withAlipayPkg))
         assertTrue(UjingAlipayBridge.isSafeAlipayIntentUri(withAlipaySchemeOnly))
@@ -43,7 +44,7 @@ class UjingAlipayBridgeSecurityTest {
     @Test
     fun `blocks dangerous actions and launchFlags in intent uris`() {
         val viewAction =
-            "intent://platformapi/startapp?appId=20000067#Intent;scheme=alipays;action=android.intent.action.VIEW;package=com.eg.android.AlipayGphone;end"
+            "intent://platformapi/startapp?appId=20000067&url=https%3A%2F%2Fqr.alipay.com%2Fpay#Intent;scheme=alipays;action=android.intent.action.VIEW;package=com.eg.android.AlipayGphone;end"
         val evilAction =
             "intent://platformapi/startapp#Intent;scheme=alipays;action=android.intent.action.DELETE;package=com.eg.android.AlipayGphone;end"
         val customFlags =
@@ -77,13 +78,15 @@ class UjingAlipayBridgeSecurityTest {
         val trusted = "intent://qr.alipay.com/bax123#Intent;scheme=https;package=com.eg.android.AlipayGphone;end"
         val evil = "intent://evil.example/pay#Intent;scheme=https;package=com.eg.android.AlipayGphone;end"
         val plainHttp = "intent://qr.alipay.com/pay#Intent;scheme=http;package=com.eg.android.AlipayGphone;end"
+        val withExtra = "intent://qr.alipay.com/bax123#Intent;scheme=https;package=com.eg.android.AlipayGphone;S.browser_fallback_url=https%3A%2F%2Fevil.example;end"
         assertTrue(UjingAlipayBridge.isSafeAlipayIntentUri(trusted))
         assertFalse(UjingAlipayBridge.isSafeAlipayIntentUri(evil))
         assertFalse(UjingAlipayBridge.isSafeAlipayIntentUri(plainHttp))
+        assertFalse(UjingAlipayBridge.isSafeAlipayIntentUri(withExtra))
     }
 
     @Test
-    fun `alipays scheme validates appId and nested url host`() {
+    fun `alipays scheme rejects duplicates unknown params and missing nested url`() {
         assertTrue(PaymentUrlPolicy.isTrustedAlipaysUri(
             "alipays://platformapi/startapp?appId=20000067&url=https%3A%2F%2Fqr.alipay.com%2Fpay"
         ))
@@ -93,6 +96,36 @@ class UjingAlipayBridgeSecurityTest {
         assertFalse(PaymentUrlPolicy.isTrustedAlipaysUri(
             "alipays://platformapi/startapp?appId=99999999&url=https%3A%2F%2Fqr.alipay.com%2Fpay"
         ))
+        assertFalse(PaymentUrlPolicy.isTrustedAlipaysUri("alipays://platformapi/startapp?appId=20000067"))
+        assertFalse(PaymentUrlPolicy.isTrustedAlipaysUri(
+            "alipays://platformapi/startapp?appId=20000067&appId=20000067&url=https%3A%2F%2Fqr.alipay.com%2Fpay"
+        ))
+        assertFalse(PaymentUrlPolicy.isTrustedAlipaysUri(
+            "alipays://platformapi/startapp?appId=20000067&url=https%3A%2F%2Fqr.alipay.com%2Fa&url=https%3A%2F%2Fqr.alipay.com%2Fb"
+        ))
+        assertFalse(PaymentUrlPolicy.isTrustedAlipaysUri(
+            "alipays://platformapi/startapp?appId=20000067&url=https%3A%2F%2Fqr.alipay.com%2Fpay&extra=1"
+        ))
         assertFalse(PaymentUrlPolicy.isTrustedAlipaysUri("alipays://evil/startapp?appId=20000067"))
+    }
+
+    @Test
+    fun `launch spec uses canonical target and drops original intent extras`() {
+        val spec = UjingAlipayBridge.buildAlipayLaunchSpec(
+            "intent://platformapi/startapp?appId=20000067&url=https%3A%2F%2Fqr.alipay.com%2Fpay#Intent;scheme=alipays;package=com.eg.android.AlipayGphone;action=android.intent.action.VIEW;end"
+        )!!
+        assertTrue(spec.dataUri.startsWith("alipays://platformapi/startapp?appId=20000067&url="))
+        assertTrue(spec.dataUri.contains("https%3A%2F%2Fqr.alipay.com%2Fpay"))
+        assertEquals(PaymentUrlPolicy.ALIPAY_PACKAGE, spec.packageName)
+        assertFalse(spec.dataUri.contains("browser_fallback"))
+
+        val httpsSpec = UjingAlipayBridge.buildAlipayLaunchSpec(
+            "intent://qr.alipay.com/bax123#Intent;scheme=https;package=com.eg.android.AlipayGphone;end"
+        )!!
+        assertEquals("https://qr.alipay.com/bax123", httpsSpec.dataUri)
+        val resolved = PaymentUrlPolicy.resolveTrustedTarget(
+            "alipays://platformapi/startapp?appId=20000067&url=https%3A%2F%2Fqr.alipay.com%2Fpay"
+        )!!
+        assertEquals("qr.alipay.com", resolved.displayHost)
     }
 }
