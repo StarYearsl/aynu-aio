@@ -369,4 +369,20 @@ class ParityPrefsTest {
         assertTrue(PrefsHelper.setPickupLogoutCleanupPending(false))
         assertFalse(PrefsHelper.pickupLogoutCleanupPending)
     }
+
+    @Test fun `first gate true commit failure cancels app logout instead of completing it`() {
+        val persisted = mutableMapOf<String, Any?>()
+        uiField.set(PrefsHelper, fakePrefs(persisted, commitResult = false))
+
+        val gatePersisted = PrefsHelper.setPickupLogoutCleanupPending(true)
+
+        assertFalse(gatePersisted)
+        assertFalse(persisted.containsKey("pickupLogoutCleanupPending"))
+        assertFalse(PrefsHelper.pickupLogoutCleanupPending)
+        // Controller returns false from onAppLogout in this state, so MainViewModel aborts logout.
+        assertFalse(PickupLogoutPolicy.canCompleteAppLogout(
+            gatePersisted = gatePersisted,
+            pickupSessionCleared = false
+        ))
+    }
 }

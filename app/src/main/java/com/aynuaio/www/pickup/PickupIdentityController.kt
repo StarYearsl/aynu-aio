@@ -446,7 +446,13 @@ class PickupIdentityController(
         }
     }
 
-    fun onAppLogout() {
+    /** Returns false when neither the restart gate nor the pickup session can be confirmed cleared. */
+    fun onAppLogout(): Boolean {
+        // 应用级退出必须先同步落盘门禁；失败时保持当前会话不变并阻止注销完成。
+        val gatePersisted = PrefsHelper.setPickupLogoutCleanupPending(true)
+        if (!PickupLogoutPolicy.canCompleteAppLogout(gatePersisted, pickupSessionCleared = false)) {
+            return false
+        }
         pddGeneration++
         pddLoggingOut = false
         pddFullscreen = false
@@ -463,13 +469,11 @@ class PickupIdentityController(
         qrCleanupJob?.cancel()
         qrCleanupJob = null
         scope.launch(Dispatchers.IO) { qrTempStore.delete() }
-        // 在清除确认前保持门禁并同步落盘，进程被杀后的下次启动也不会复用旧 Cookie。
+        // 在清除确认前保持门禁，进程被杀后的下次启动也不会复用旧 Cookie。
         appLogoutCleanupPending = true
         appLogoutCleanupFailed = false
-        if (!PrefsHelper.setPickupLogoutCleanupPending(true)) {
-            toast = "无法持久化取件清理状态，请尽快完成清理或清除应用数据"
-        }
         startAppLogoutCleanup()
+        return true
     }
 
     fun retryAppLogoutCleanup() {

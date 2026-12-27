@@ -279,11 +279,12 @@ class MainActivity : ComponentActivity() {
                             confirmButton = {
                                 TextButton(onClick = {
                                     showLogoutConfirm = false
-                                    mainViewModel.logout(context = this@MainActivity)
-                                    laundryViewModel.onAppLogout()
-                                    editingCards = false
-                                    hasQzxyLogin = false
-                                    userSettingsVisible = false
+                                    if (mainViewModel.logout(context = this@MainActivity)) {
+                                        laundryViewModel.onAppLogout()
+                                        editingCards = false
+                                        hasQzxyLogin = false
+                                        userSettingsVisible = false
+                                    }
                                 }) {
                                     Text("退出", color = MaterialTheme.colorScheme.error)
                                 }

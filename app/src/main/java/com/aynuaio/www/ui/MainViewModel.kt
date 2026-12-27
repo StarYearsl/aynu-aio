@@ -130,15 +130,21 @@ class MainViewModel : ViewModel() {
         pickupController?.cleanup()
     }
 
-    fun logout(clearUjing: Boolean = true, context: android.content.Context? = null) {
+    fun logout(clearUjing: Boolean = true, context: android.content.Context? = null): Boolean {
+        if (clearUjing) {
+            // 应用级退出同时清除取件平台 WebView 会话与临时二维码；挤号只清趣智时不动取件会话。
+            // 门禁未能同步落盘且取件会话未确认清除时，取消本次注销，保留当前会话等待重试。
+            val pickup = context?.let { pickupIdentity(it) } ?: pickupController
+            val gateOrSessionConfirmed = pickup?.onAppLogout()
+                ?: PrefsHelper.setPickupLogoutCleanupPending(true)
+            if (!gateOrSessionConfirmed) {
+                toastMessage = "无法安全保存取件清理状态，已取消退出，请重试或清除应用数据"
+                return false
+            }
+        }
         stopKickWatch()
         sessionJob.cancel()
         sessionJob = SupervisorJob(viewModelScope.coroutineContext[Job])
-        if (clearUjing) {
-            // 应用级退出同时清除取件平台 WebView 会话与临时二维码；挤号只清趣智时不动取件会话。
-            val pickup = context?.let { pickupIdentity(it) } ?: pickupController
-            pickup?.onAppLogout()
-        }
 
         toastMessage = null
         kickedOut = false
@@ -164,6 +170,7 @@ class MainViewModel : ViewModel() {
         unpaidSeq++
         PrefsHelper.clear(clearUjing = clearUjing)
         AppLogger.clear()
+        return true
     }
 
     // ── 挤号 ──

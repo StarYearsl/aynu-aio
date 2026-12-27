@@ -25,4 +25,11 @@ class PickupLogoutPolicyTest {
         assertTrue(PickupLogoutPolicy.blocksPickupAccess(cleanupPending = false, cleanupFailed = true))
         assertFalse(PickupLogoutPolicy.blocksPickupAccess(cleanupPending = false, cleanupFailed = false))
     }
+
+    @Test
+    fun `app logout requires persisted gate or confirmed session clear`() {
+        assertTrue(PickupLogoutPolicy.canCompleteAppLogout(gatePersisted = true, pickupSessionCleared = false))
+        assertTrue(PickupLogoutPolicy.canCompleteAppLogout(gatePersisted = false, pickupSessionCleared = true))
+        assertFalse(PickupLogoutPolicy.canCompleteAppLogout(gatePersisted = false, pickupSessionCleared = false))
+    }
 }

@@ -12,4 +12,8 @@ object PickupLogoutPolicy {
 
     fun blocksPickupAccess(cleanupPending: Boolean, cleanupFailed: Boolean): Boolean =
         cleanupPending || cleanupFailed
+
+    /** App logout may complete only after the restart gate is persisted or cleanup is confirmed. */
+    fun canCompleteAppLogout(gatePersisted: Boolean, pickupSessionCleared: Boolean): Boolean =
+        gatePersisted || pickupSessionCleared
 }
