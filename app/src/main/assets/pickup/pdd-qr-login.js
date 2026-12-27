@@ -300,6 +300,19 @@
   }
  }
 
+ function open() {
+  if (document.querySelector('.qr-code-login-container')) return true;
+  sync();
+  var store = findLoginStore();
+  if (!store || typeof store.showQRCodeLoginPopup !== 'function') return false;
+  try {
+   store.showQRCodeLoginPopup();
+   return true;
+  } catch (e) {
+   return false;
+  }
+ }
+
  function isOwnNode(node) {
   if (!node || node.nodeType !== 1) return false;
   if (node.id === STYLE_ID) return true;
@@ -338,7 +351,8 @@
  window.AynuPddQrLogin = {
   sync: sync,
   back: back,
-  onResume: onResume
+  onResume: onResume,
+  open: open
  };
  sync();
 })();

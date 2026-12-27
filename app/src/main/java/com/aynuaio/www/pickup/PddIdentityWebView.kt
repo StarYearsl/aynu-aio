@@ -66,7 +66,15 @@ class PddIdentityWebView(
     private var initialStarted = false
     private var authSettledHandled = false
     private var pendingAuthNavigate = false
+    private var compactCardMode = false
+    private var autoOpenQrPending = false
+    private var qrOpenAttempts = 0
     private val handler = Handler(Looper.getMainLooper())
+    private val autoOpenQrRunnable = object : Runnable {
+        override fun run() {
+            tryOpenLoginQr()
+        }
+    }
     private val cachedAssets = ConcurrentHashMap<String, ByteArray>()
 
     private val compatibilityScript: String
@@ -131,8 +139,22 @@ class PddIdentityWebView(
     private fun earlyScript(): String =
         "(function(){try{window.__HC_DARK__=false;document.documentElement.setAttribute('data-hc-theme','light');" +
             "var st=document.createElement('style');st.id='aynu-pdd-scope';" +
-            "st.textContent='#hc-pdd-shell .hc-pdd-card:nth-of-type(2){display:none!important}" +
-            "#hc-logout{display:none!important}.hc-pdd-add-package,.hc-pdd-phone-manage{display:none!important}';" +
+            "st.textContent='" +
+            // Focus only on identity code: never show parcels/logout/account management chrome.
+            "#hc-pdd-shell .hc-pdd-card:nth-of-type(2){display:none!important}" +
+            "#hc-logout{display:none!important}.hc-pdd-add-package,.hc-pdd-phone-manage{display:none!important}" +
+            // Compact card adaptation: only the official barcode visible area, no duplicate
+            // webpage heading/menu/buttons/phone/tips. Applied only while the same WebView
+            // is shown inside the shared card; fullscreen removes it to show the official page.
+            "html.aynu-card-adapted,html.aynu-card-adapted body{background:#ffffff!important;margin:0!important;padding:0!important;min-height:0!important;height:auto!important;overflow:hidden!important}" +
+            "html.aynu-card-adapted #hc-pdd-shell{padding:0!important;margin:0!important;background:transparent!important}" +
+            "html.aynu-card-adapted #hc-pdd-shell .hc-pdd-card{border:none!important;border-radius:0!important;background:transparent!important;margin:0!important;box-shadow:none!important}" +
+            "html.aynu-card-adapted #hc-pdd-shell .hc-pdd-card>.hc-pdd-heading{display:none!important}" +
+            "html.aynu-card-adapted #hc-pdd-shell .hc-pdd-phone," +
+            "html.aynu-card-adapted #hc-pdd-shell .hc-pdd-tips{display:none!important}" +
+            "html.aynu-card-adapted #hc-pdd-shell #hc-pdd-identity{height:116px!important;min-height:0!important;padding:0!important;background:transparent!important}" +
+            "html.aynu-card-adapted #hc-pdd-shell .hc-pdd-code{padding:0!important;gap:0!important}" +
+            "html.aynu-card-adapted #hc-pdd-shell .hc-pdd-barcode,html.aynu-card-adapted #hc-pdd-shell .hc-pdd-qr{border-radius:0!important}';" +
             "(document.head||document.documentElement).appendChild(st);}catch(e){}})();"
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -214,7 +236,7 @@ class PddIdentityWebView(
                     signedIn = false
                     loginModalOpen = false
                     applyViewport(false)
-                    listener.onStage(generation, PddStage.NEED_LOGIN, "请点击登录页的扫码登录")
+                    listener.onStage(generation, PddStage.NEED_LOGIN, "使用拼多多扫一扫登录")
                 } else if (IdentityUrlPolicy.isPddVerificationUrl(url)) {
                     applyViewport(false)
                     listener.onStage(generation, PddStage.VERIFICATION, "请在官方页面完成验证")
@@ -238,6 +260,8 @@ class PddIdentityWebView(
                     injectAuthObserver()
                 } else if (IdentityUrlPolicy.isPddVerificationUrl(url)) {
                     injectAuthObserver()
+                } else if (IdentityUrlPolicy.isPddIdentityUrl(url)) {
+                    applyCompactCardMode()
                 }
             }
 
@@ -251,11 +275,17 @@ class PddIdentityWebView(
                 if (IdentityUrlPolicy.isPddLoginUrl(url)) {
                     injectLoginScript()
                     injectAuthObserver()
+                    if (autoOpenQrPending) {
+                        qrOpenAttempts = 0
+                        handler.removeCallbacks(autoOpenQrRunnable)
+                        handler.postDelayed(autoOpenQrRunnable, 250L)
+                    }
                 } else if (IdentityUrlPolicy.isPddVerificationUrl(url)) {
                     // Official verification stays on its own page; only observe its own ticket completion.
                     // No ticket/anti-content request is synthesized or replayed.
                     injectAuthObserver()
                 } else if (IdentityUrlPolicy.isPddIdentityUrl(url)) {
+                    applyCompactCardMode()
                     startVisibilityWatch()
                 }
             }
@@ -329,7 +359,7 @@ class PddIdentityWebView(
                         listener.onStage(
                             generation,
                             if (loginModalOpen) PddStage.WAITING_CONFIRMATION else PddStage.NEED_LOGIN,
-                            if (loginModalOpen) "请使用拼多多扫一扫确认" else "请点击登录页的扫码登录"
+                            if (loginModalOpen) "请使用拼多多扫一扫确认" else "使用拼多多扫一扫登录"
                         )
                     }
                     return true
@@ -420,6 +450,48 @@ class PddIdentityWebView(
     private fun injectLoginScript() {
         if (loginScript.isEmpty() || destroyed) return
         evaluateJavascript(loginScript, null)
+    }
+
+    /** Toggle the card-only compact barcode viewport inside the official page. */
+    fun setCompactCardMode(enabled: Boolean) {
+        if (compactCardMode == enabled) return
+        compactCardMode = enabled
+        applyCompactCardMode()
+    }
+
+    private fun applyCompactCardMode() {
+        if (destroyed || !isPddIdentityUrl(url)) return
+        val flag = if (compactCardMode) "true" else "false"
+        evaluateJavascript(
+            "(function(){try{document.documentElement.classList.toggle('aynu-card-adapted',$flag);}catch(e){}})()",
+            null
+        )
+    }
+
+    /** Open the official login page's own QR popup after the user taps our shared 扫码登录 button. */
+    fun openLoginQr() {
+        if (destroyed) return
+        autoOpenQrPending = true
+        qrOpenAttempts = 0
+        handler.removeCallbacks(autoOpenQrRunnable)
+        tryOpenLoginQr()
+    }
+
+    private fun tryOpenLoginQr() {
+        if (destroyed || !autoOpenQrPending || !isPddLoginUrl(url)) return
+        evaluateJavascript(
+            "(function(){try{return !!(window.AynuPddQrLogin&&typeof AynuPddQrLogin.open==='function'&&AynuPddQrLogin.open());}catch(e){return false;}})()"
+        ) { raw ->
+            if (raw == "true") {
+                autoOpenQrPending = false
+                handler.removeCallbacks(autoOpenQrRunnable)
+                return@evaluateJavascript
+            }
+            if (!destroyed && autoOpenQrPending && active && isPddLoginUrl(url) && qrOpenAttempts < 8) {
+                qrOpenAttempts++
+                handler.postDelayed(autoOpenQrRunnable, 300L)
+            }
+        }
     }
 
     private fun injectAuthObserver() {
@@ -532,6 +604,8 @@ class PddIdentityWebView(
         lastCodeVisible = visible
         if (visible) {
             handler.removeCallbacks(identityTimeout)
+            autoOpenQrPending = false
+            handler.removeCallbacks(autoOpenQrRunnable)
             signedIn = true
             listener.onStage(generation, PddStage.READY, null)
         } else if (signedIn) {
@@ -588,6 +662,8 @@ class PddIdentityWebView(
         active = false
         cancelAuthNavigate()
         stopWatches()
+        autoOpenQrPending = false
+        handler.removeCallbacks(autoOpenQrRunnable)
         stopLoading()
         webChromeClient = null
         webViewClient = WebViewClient()
@@ -754,10 +830,14 @@ class PddIdentityWebView(
                 "for(var p=n;p;p=p.parentElement){var s=getComputedStyle(p);" +
                 "if(s.display==='none'||s.visibility!=='visible'||Number(s.opacity)===0)return false;}" +
                 "var r=n.getBoundingClientRect();if(r.width<=40||r.height<=20)return false;" +
+                // While the same WebView is briefly hidden for a card refresh (height 0),
+                // verify the official DOM/barcode is loaded instead of requiring a viewport.
+                "if(innerWidth>0&&innerHeight>0){" +
                 "if(r.bottom<=0||r.top>=innerHeight)return false;" +
                 "var cx=Math.max(0,Math.min(innerWidth-1,r.left+r.width/2));" +
                 "var cy=Math.max(0,Math.min(innerHeight-1,r.top+r.height/2));" +
                 "var top=document.elementFromPoint(cx,cy);" +
-                "return !!(top&&(top===n||n.contains(top)||root.contains(top)));})();})()"
+                "if(!(top&&(top===n||n.contains(top)||root.contains(top))))return false;}" +
+                "return true;})();})()"
     }
 }

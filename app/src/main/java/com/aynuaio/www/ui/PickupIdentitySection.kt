@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
@@ -53,6 +54,7 @@ import com.aynuaio.www.pickup.IdentityCodePolicy
 import com.aynuaio.www.pickup.IdentityUrlPolicy
 import com.aynuaio.www.pickup.PddFullscreenHost
 import com.aynuaio.www.pickup.PddIdentityWebView
+import com.aynuaio.www.pickup.PddPresentationPolicy
 import com.aynuaio.www.pickup.PddStage
 import com.aynuaio.www.pickup.PickupIdentityController
 import com.aynuaio.www.pickup.PickupIdentityPolicy
@@ -60,6 +62,9 @@ import com.aynuaio.www.pickup.PickupPlatform
 import com.aynuaio.www.pickup.TaobaoLoginWebView
 import com.aynuaio.www.pickup.TaobaoStage
 import com.aynuaio.www.ui.theme.AppColors
+import com.aynuaio.www.ui.theme.LinYuThemeSpecific
+import com.aynuaio.www.ui.theme.PageAccent
+import com.aynuaio.www.ui.theme.ThemeMode
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.oned.Code128Writer
 import kotlinx.coroutines.delay
@@ -195,19 +200,10 @@ private fun TaobaoPlatformCard(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         when {
             loggingOut || state.stage == TaobaoStage.LOADING -> {
-                Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(18.dp), color = AppColors.Accent, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Text(if (loggingOut) "正在退出…" else "正在获取身份码…", color = AppColors.TextSecondary, fontSize = 13.sp)
-                }
+                PickupLoadingRow(if (loggingOut) "正在退出…" else "正在获取身份码…")
             }
             displayable && state.code != null -> {
-                Text(
-                    "有效期 ${IdentityCodePolicy.formatRemaining(remaining)}",
-                    color = AppColors.TextSecondary,
-                    fontSize = 13.sp,
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                )
+                PickupStatusRow("有效期 ${IdentityCodePolicy.formatRemaining(remaining)}")
                 Box(
                     Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(12.dp)).padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
@@ -225,36 +221,31 @@ private fun TaobaoPlatformCard(
                     fontFamily = FontFamily.Monospace,
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 )
+                PickupActionBar(
+                    secondary = listOf(
+                        PickupAction("刷新", controller::refreshTaobao),
+                        PickupAction("放大") { state.code?.let(onMagnify) }
+                    ),
+                    onLogout = { confirmLogout = true }
+                )
             }
             else -> {
-                val message = state.message ?: defaultTaobaoMessage(state.stage)
-                Text(message, color = AppColors.TextSecondary, fontSize = 13.sp)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    when (state.stage) {
-                        TaobaoStage.LOGIN_REQUIRED -> Button(onClick = controller::requestTaobaoLogin) { Text("登录淘宝") }
-                        TaobaoStage.NEED_VERIFY -> Button(onClick = controller::requestTaobaoLogin) { Text("前往官方验证") }
-                        else -> {
-                            Button(onClick = controller::refreshTaobao) { Text("刷新") }
-                            if (state.stage != TaobaoStage.NEED_BIND && state.stage != TaobaoStage.IDLE) {
-                                Spacer(Modifier.width(8.dp))
-                                TextButton(onClick = controller::requestTaobaoLogin) { Text("重新登录") }
-                            }
-                        }
-                    }
+                PickupStatusRow(state.message ?: defaultTaobaoMessage(state.stage))
+                val primary = when (state.stage) {
+                    TaobaoStage.LOGIN_REQUIRED -> PickupAction("登录淘宝", controller::requestTaobaoLogin)
+                    TaobaoStage.NEED_VERIFY -> PickupAction("前往官方验证", controller::requestTaobaoLogin)
+                    else -> PickupAction("刷新", controller::refreshTaobao)
                 }
-            }
-        }
-        if (!loggingOut) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (displayable) {
-                    TextButton(onClick = controller::refreshTaobao) { Text("刷新") }
-                    TextButton(onClick = { state.code?.let(onMagnify) }) { Text("放大") }
-                }
-                TextButton(onClick = { confirmLogout = true }) { Text("退出登录") }
+                val secondary = if (state.stage != TaobaoStage.LOGIN_REQUIRED &&
+                    state.stage != TaobaoStage.NEED_VERIFY &&
+                    state.stage != TaobaoStage.NEED_BIND &&
+                    state.stage != TaobaoStage.IDLE
+                ) listOf(PickupAction("重新登录", controller::requestTaobaoLogin)) else emptyList()
+                PickupActionBar(
+                    primary = primary,
+                    secondary = secondary,
+                    onLogout = { confirmLogout = true }
+                )
             }
         }
     }
@@ -357,21 +348,15 @@ private fun TaobaoLoginDialog(onCancel: () -> Unit, onDone: () -> Unit) {
         }
 
         Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(onClick = onCancel) { Text("取消") }
-                    Text(
-                        "淘宝登录",
-                        Modifier.weight(1f),
-                        color = AppColors.TextPrimary,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Button(onClick = onDone) { Text("完成登录") }
-                }
+            Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+                PickupFullscreenTopBar(
+                    title = "淘宝登录",
+                    onBack = onCancel,
+                    backLabel = "取消",
+                    actionLabel = "完成登录",
+                    onAction = onDone,
+                    modifier = Modifier.statusBarsPadding()
+                )
                 loadMessage?.let {
                     Text(it, color = AppColors.Danger, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                 }
@@ -445,28 +430,36 @@ private fun MagnifyDialog(code: String, remainingProvider: () -> Long, onClose: 
         }
 
         Surface(color = Color.White, modifier = Modifier.fillMaxSize()) {
-            Column(
-                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Code128Barcode(code = code, modifier = Modifier.fillMaxWidth().height(210.dp))
-                Spacer(Modifier.height(18.dp))
-                Text(
-                    code,
-                    color = Color.Black,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Monospace
+            Column(Modifier.fillMaxSize()) {
+                PickupFullscreenTopBar(
+                    title = "淘宝身份码",
+                    onBack = onClose,
+                    backLabel = "返回",
+                    contentColor = Color.Black,
+                    containerColor = Color.White,
+                    modifier = Modifier.statusBarsPadding()
                 )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "有效期 ${IdentityCodePolicy.formatRemaining(remainingMs)}",
-                    color = Color(0xFF4B5563),
-                    fontSize = 14.sp
-                )
-                Spacer(Modifier.height(24.dp))
-                OutlinedButton(onClick = onClose) { Text("关闭", color = Color.Black) }
+                Column(
+                    Modifier.fillMaxSize().weight(1f).navigationBarsPadding().padding(horizontal = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Code128Barcode(code = code, modifier = Modifier.fillMaxWidth().height(210.dp))
+                    Spacer(Modifier.height(18.dp))
+                    Text(
+                        code,
+                        color = Color.Black,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "有效期 ${IdentityCodePolicy.formatRemaining(remainingMs)}",
+                        color = Color(0xFF4B5563),
+                        fontSize = 14.sp
+                    )
+                }
             }
         }
     }
@@ -475,10 +468,9 @@ private fun MagnifyDialog(code: String, remainingProvider: () -> Long, onClose: 
 // ── Pinduoduo ──
 
 private fun pddStatusMessage(stage: PddStage, message: String?): String? = when (stage) {
-    PddStage.READY -> null
-    PddStage.IDLE -> "正在打开官方网页…"
-    PddStage.LOADING_LOGIN -> "正在打开官方登录页…"
-    PddStage.NEED_LOGIN -> message ?: "请点击官方登录页的扫码登录"
+    PddStage.READY -> "官方身份码"
+    PddStage.IDLE, PddStage.LOADING_LOGIN -> "使用拼多多扫一扫登录"
+    PddStage.NEED_LOGIN -> message ?: "使用拼多多扫一扫登录"
     PddStage.WAITING_CONFIRMATION -> message ?: "请使用拼多多扫一扫确认"
     PddStage.VERIFICATION -> message ?: "请在官方页面完成验证"
     PddStage.LOADING_IDENTITY -> message ?: "正在加载官方身份码…"
@@ -499,6 +491,21 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
     val inlineHolder = remember { arrayOfNulls<FrameLayout>(1) }
     val activity = remember(context) { context.findHostActivity() }
     val fullscreenHost = remember(activity) { activity?.let { PddFullscreenHost(it) } }
+    val topBar = remember(activity) {
+        activity?.let { act ->
+            ComposeView(act).apply {
+                setContent {
+                    // Official PDD page is light; keep the shared return bar light and readable.
+                    LinYuThemeSpecific(mode = ThemeMode.LIGHT, pageAccent = PageAccent.YELLOW) {
+                        PickupFullscreenTopBar(
+                            title = "拼多多",
+                            onBack = { controller.collapsePddFullscreen() }
+                        )
+                    }
+                }
+            }
+        }
+    }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val pending = pendingQr
         pendingQr = null
@@ -510,6 +517,12 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
     }
     val loggingOut = controller.pddLoggingOut
     val fullscreen = controller.pddFullscreen && !loggingOut
+    val loadingText = when {
+        loggingOut -> "正在退出…"
+        stage == PddStage.LOADING_IDENTITY -> "正在加载官方身份码…"
+        else -> null
+    }
+    val showInlineWeb = PddPresentationPolicy.showInlineWeb(stage, fullscreen, loggingOut)
 
     DisposableEffect(fullscreenHost) {
         onDispose { fullscreenHost?.destroy() }
@@ -518,38 +531,34 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
         BackHandler { controller.collapsePddFullscreen() }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (loggingOut) {
-            Row(Modifier.fillMaxWidth().height(160.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(20.dp), color = AppColors.Accent, strokeWidth = 2.dp)
-                Spacer(Modifier.width(10.dp))
-                Text("正在退出…", color = AppColors.TextSecondary, fontSize = 13.sp)
-            }
-        } else {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val statusText = pddStatusMessage(stage, controller.pdd.message)
-                if (statusText != null) {
-                    Text(statusText, Modifier.weight(1f), color = AppColors.TextSecondary, fontSize = 13.sp)
-                } else {
-                    Spacer(Modifier.weight(1f))
+    Column(Modifier.fillMaxWidth()) {
+        if (loadingText != null) {
+            PickupLoadingRow(loadingText)
+        } else if (!loggingOut) {
+            PickupStatusRow(pddStatusMessage(stage, controller.pdd.message)) {
+                if (stage == PddStage.EXPIRED || stage == PddStage.NETWORK_ERROR ||
+                    stage == PddStage.SERVICE_UNAVAILABLE || stage == PddStage.SSL_ERROR
+                ) {
+                    TextButton(
+                        onClick = controller::requestPddFullscreen,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) { Text("全屏", fontSize = 13.sp) }
                 }
-                TextButton(
-                    onClick = controller::requestPddFullscreen,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                ) { Text("全屏", fontSize = 13.sp) }
             }
+            Spacer(Modifier.height(10.dp))
+        }
+        if (!loggingOut) {
             key(controller.pddGeneration) {
                 val initialStarted = remember { booleanArrayOf(false) }
                 val foregroundSeen = remember { booleanArrayOf(false) }
-                val webHeight = when (stage) {
-                    PddStage.READY, PddStage.LOADING_IDENTITY, PddStage.EXPIRED -> 350.dp
-                    else -> 500.dp
-                }
                 AndroidView(
-                    modifier = Modifier.fillMaxWidth().height(webHeight),
+                    modifier = Modifier.fillMaxWidth()
+                        .height(if (showInlineWeb) 124.dp else 0.dp)
+                        .then(
+                            if (showInlineWeb) {
+                                Modifier.clip(RoundedCornerShape(12.dp)).background(Color.White)
+                            } else Modifier
+                        ),
                     factory = { ctx ->
                         val inline = FrameLayout(ctx)
                         inlineHolder[0] = inline
@@ -598,10 +607,7 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                                 )
                             )
                             webHolder[0] = web
-                            if (active && !initialStarted[0]) {
-                                initialStarted[0] = true
-                                web.startInitial()
-                            }
+                            web.setCompactCardMode(PddPresentationPolicy.compactCardMode(stage, fullscreen))
                             web.setOnTouchListener { v, event ->
                                 when (event.action) {
                                     MotionEvent.ACTION_DOWN -> v.parent?.requestDisallowInterceptTouchEvent(true)
@@ -609,16 +615,13 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                                 }
                                 false
                             }
-                            if (fullscreen) {
-                                fullscreenHost?.show(web, inline, "拼多多") { controller.collapsePddFullscreen() }
-                            }
                         }
                         inline
                     }
                 )
                 DisposableEffect(controller.pddGeneration) {
                     onDispose {
-                        fullscreenHost?.destroy()
+                        fullscreenHost?.releaseWeb()
                         webHolder[0]?.destroyPage()
                         webHolder[0] = null
                         inlineHolder[0] = null
@@ -629,10 +632,7 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                     if (active) {
                         val external = controller.consumePddExternalReturn()
                         if (external) controller.onPddAuthReadyOrLeft()
-                        if (web != null && !initialStarted[0]) {
-                            initialStarted[0] = true
-                            web.startInitial()
-                        } else if (web != null && foregroundSeen[0]) {
+                        if (web != null && initialStarted[0] && foregroundSeen[0]) {
                             web.onForegroundResumed()
                         }
                         foregroundSeen[0] = true
@@ -646,39 +646,39 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                     val web = webHolder[0] ?: return@SideEffect
                     val inline = inlineHolder[0] ?: return@SideEffect
                     if (fullscreen) {
-                        host.show(web, inline, "拼多多") { controller.collapsePddFullscreen() }
+                        host.show(web, inline, topBar, "拼多多") { controller.collapsePddFullscreen() }
                     } else {
                         host.hideTo(inline)
                     }
+                    if ((fullscreen || showInlineWeb) && !initialStarted[0]) {
+                        initialStarted[0] = true
+                        web.startInitial()
+                    }
+                    web.setCompactCardMode(PddPresentationPolicy.compactCardMode(stage, fullscreen))
                 }
             }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (stage == PddStage.VERIFICATION || stage == PddStage.DEGRADED || stage == PddStage.SSL_ERROR || stage == PddStage.IDLE || stage == PddStage.NETWORK_ERROR || stage == PddStage.SERVICE_UNAVAILABLE) {
-                    TextButton(
-                        onClick = controller::retryPdd,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                    ) { Text("重试", fontSize = 13.sp) }
-                } else {
-                    TextButton(
-                        onClick = {
-                            val web = webHolder[0]
-                            if (web == null) controller.retryPdd() else web.refreshFromNative()
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                    ) { Text("刷新", fontSize = 13.sp) }
-                }
-                OutlinedButton(
-                    onClick = controller::openPddIdentityApp,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                ) { Text("官方 App 身份码", fontSize = 13.sp, maxLines = 1) }
-                TextButton(onClick = { confirmLogout = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
-                    Text("退出登录", fontSize = 13.sp)
-                }
+            if (showInlineWeb) {
+                Spacer(Modifier.height(10.dp))
+            }
+            if (loadingText == null) {
+                PddActionBar(
+                    stage = stage,
+                    onLogin = {
+                        controller.requestPddFullscreen()
+                        webHolder[0]?.openLoginQr()
+                    },
+                    onFullscreen = controller::requestPddFullscreen,
+                    onRefresh = {
+                        val web = webHolder[0]
+                        if (web == null) controller.retryPdd() else web.refreshFromNative()
+                    },
+                    onRetry = {
+                        controller.retryPdd()
+                        if (controller.pddFullscreen) controller.collapsePddFullscreen()
+                    },
+                    onOfficialApp = controller::openPddIdentityApp,
+                    onLogout = { confirmLogout = true }
+                )
             }
         }
     }
@@ -694,6 +694,57 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                 }
             },
             dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("取消") } }
+        )
+    }
+}
+
+@Composable
+private fun PddActionBar(
+    stage: PddStage,
+    onLogin: () -> Unit,
+    onFullscreen: () -> Unit,
+    onRefresh: () -> Unit,
+    onRetry: () -> Unit,
+    onOfficialApp: () -> Unit,
+    onLogout: () -> Unit
+) {
+    val lowKey = listOf(PickupAction("官方 App", onOfficialApp))
+    when (stage) {
+        PddStage.READY -> PickupActionBar(
+            secondary = listOf(PickupAction("刷新", onRefresh), PickupAction("放大", onFullscreen)),
+            lowKey = lowKey,
+            onLogout = onLogout
+        )
+        PddStage.IDLE, PddStage.NEED_LOGIN -> PickupActionBar(
+            primary = PickupAction("扫码登录", onLogin),
+            lowKey = lowKey,
+            onLogout = onLogout
+        )
+        PddStage.WAITING_CONFIRMATION -> PickupActionBar(
+            primary = PickupAction("继续扫码", onLogin),
+            lowKey = lowKey,
+            onLogout = onLogout
+        )
+        PddStage.VERIFICATION -> PickupActionBar(
+            primary = PickupAction("继续验证", onFullscreen),
+            lowKey = lowKey,
+            onLogout = onLogout
+        )
+        PddStage.EXPIRED -> PickupActionBar(
+            primary = PickupAction("刷新", onRefresh),
+            lowKey = lowKey,
+            onLogout = onLogout
+        )
+        PddStage.DEGRADED -> PickupActionBar(
+            primary = PickupAction("全屏查看", onFullscreen),
+            secondary = listOf(PickupAction("重试", onRetry)),
+            lowKey = lowKey,
+            onLogout = onLogout
+        )
+        else -> PickupActionBar(
+            primary = PickupAction("重试", onRetry),
+            lowKey = lowKey,
+            onLogout = onLogout
         )
     }
 }

@@ -2,15 +2,10 @@ package com.aynuaio.www.pickup
 
 import android.app.Activity
 import android.graphics.Color
-import android.graphics.Typeface
-import android.text.TextUtils
-import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import kotlin.math.max
@@ -21,21 +16,27 @@ import kotlin.math.max
  * so the live document (QR modal, verification inputs, identity page) is never
  * reloaded or recreated when entering, collapsing or reopening full-screen.
  *
- * No FLAG_SECURE is applied here; foreground screenshots stay available. Recents
- * preview protection is handled separately by the Activity on supported systems.
+ * The top bar is a shared Compose view supplied by the UI layer (same component as
+ * Taobao's full-screen bar). No FLAG_SECURE is applied here; foreground screenshots
+ * stay available. Recents preview protection is handled by the Activity separately.
  */
 class PddFullscreenHost(private val activity: Activity) {
     private var root: LinearLayout? = null
     private var webContainer: FrameLayout? = null
-    private var titleView: TextView? = null
-    private var onBack: (() -> Unit)? = null
+    private var topBarSlot: FrameLayout? = null
+    private var attachedTopBar: android.view.View? = null
     private var attachedWeb: PddIdentityWebView? = null
     private var originalSoftInputMode: Int? = null
 
-    val isShowing: Boolean get() = root != null
+    val isShowing: Boolean get() = root != null && root?.visibility == android.view.View.VISIBLE
 
-    fun show(web: PddIdentityWebView, inlineContainer: FrameLayout, title: String, onBack: () -> Unit) {
-        this.onBack = onBack
+    fun show(
+        web: PddIdentityWebView,
+        inlineContainer: FrameLayout,
+        topBar: android.view.View? = null,
+        title: String = "拼多多",
+        onBack: () -> Unit = {}
+    ) {
         if (root == null) {
             buildRoot()
             val content = activity.findViewById<FrameLayout>(android.R.id.content) ?: return
@@ -48,13 +49,23 @@ class PddFullscreenHost(private val activity: Activity) {
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             )
         }
-        titleView?.text = title
+        root?.visibility = android.view.View.VISIBLE
+        if (topBar != null && attachedTopBar !== topBar) {
+            val slot = topBarSlot
+            slot?.removeAllViews()
+            (topBar.parent as? ViewGroup)?.removeView(topBar)
+            slot?.addView(
+                topBar,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+            attachedTopBar = topBar
+        }
         if (attachedWeb !== web) {
             val container = webContainer ?: return
             container.removeAllViews()
-            if (web.parent !== inlineContainer) {
-                (web.parent as? ViewGroup)?.removeView(web)
-            }
             (web.parent as? ViewGroup)?.removeView(web)
             container.addView(
                 web,
@@ -80,27 +91,74 @@ class PddFullscreenHost(private val activity: Activity) {
             attachedWeb = null
             web.requestLayout()
         }
-        detachRoot()
-        ViewCompat.requestApplyInsets(inlineContainer)
-    }
-
-    fun destroy() {
-        attachedWeb = null
-        webContainer?.removeAllViews()
-        detachRoot()
-    }
-
-    private fun detachRoot() {
-        val r = root ?: return
-        (r.parent as? ViewGroup)?.removeView(r)
-        root = null
-        webContainer = null
-        titleView = null
-        onBack = null
+        // Keep the root (and its Compose top bar) attached but hidden so the Compose
+        // composition survives collapse/reopen without being disposed.
+        root?.visibility = android.view.View.GONE
         originalSoftInputMode?.let { mode ->
             runCatching { activity.window.setSoftInputMode(mode) }
         }
         originalSoftInputMode = null
+        ViewCompat.requestApplyInsets(inlineContainer)
+    }
+
+    /** Detach a WebView that is about to be destroyed while keeping the shared top bar alive. */
+    fun releaseWeb() {
+        attachedWeb?.let { web ->
+            (web.parent as? ViewGroup)?.removeView(web)
+        }
+        attachedWeb = null
+        root?.visibility = android.view.View.GONE
+        originalSoftInputMode?.let { mode ->
+            runCatching { activity.window.setSoftInputMode(mode) }
+        }
+        originalSoftInputMode = null
+    }
+
+    fun destroy() {
+        attachedWeb = null
+        attachedTopBar = null
+        webContainer?.removeAllViews()
+        topBarSlot?.removeAllViews()
+        val r = root
+        (r?.parent as? ViewGroup)?.removeView(r)
+        root = null
+        webContainer = null
+        topBarSlot = null
+        originalSoftInputMode?.let { mode ->
+            runCatching { activity.window.setSoftInputMode(mode) }
+        }
+        originalSoftInputMode = null
+    }
+
+    /** Fallback used only if a caller did not provide a shared Compose top bar. */
+    private fun fallbackTopBar(title: String, onBack: () -> Unit): android.view.View {
+        val density = activity.resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density + 0.5f).toInt()
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.WHITE)
+            minimumHeight = dp(52)
+        }
+        val back = android.widget.TextView(activity).apply {
+            text = "返回"
+            textSize = 15f
+            setTextColor(Color.parseColor("#111827"))
+            setPadding(dp(12), 0, dp(12), 0)
+            minHeight = dp(52)
+            isClickable = true
+            contentDescription = "收起全屏"
+            setOnClickListener { onBack() }
+        }
+        val titleView = android.widget.TextView(activity).apply {
+            text = title
+            textSize = 17f
+            setTextColor(Color.parseColor("#111827"))
+            setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+        }
+        row.addView(back)
+        row.addView(titleView)
+        return row
     }
 
     private fun buildRoot() {
@@ -120,39 +178,16 @@ class PddFullscreenHost(private val activity: Activity) {
             insets
         }
 
-        val bar = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val topSlot = FrameLayout(activity).apply {
             setBackgroundColor(Color.WHITE)
-            minimumHeight = dp(44)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         }
-        val back = TextView(activity).apply {
-            text = "‹ 返回"
-            textSize = 15f
-            setTextColor(Color.parseColor("#111827"))
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), 0, dp(12), 0)
-            minHeight = dp(44)
-            minWidth = dp(64)
-            isClickable = true
-            isFocusable = true
-            contentDescription = "收起全屏"
-            setOnClickListener { onBack?.invoke() }
+        val divider = android.view.View(activity).apply {
+            setBackgroundColor(Color.parseColor("#E5E7EB"))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
         }
-        val title = TextView(activity).apply {
-            text = "拼多多"
-            textSize = 15f
-            setTextColor(Color.parseColor("#111827"))
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER_VERTICAL
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, 0, dp(14), 0)
-        }
-        bar.addView(back)
-        bar.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-
-        val divider = View(activity).apply { setBackgroundColor(Color.parseColor("#E5E7EB")) }
         val webHost = FrameLayout(activity).apply {
             setBackgroundColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(
@@ -160,12 +195,12 @@ class PddFullscreenHost(private val activity: Activity) {
             )
         }
 
-        container.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
-        container.addView(divider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+        container.addView(topSlot)
+        container.addView(divider)
         container.addView(webHost)
 
         root = container
         webContainer = webHost
-        titleView = title
+        topBarSlot = topSlot
     }
 }

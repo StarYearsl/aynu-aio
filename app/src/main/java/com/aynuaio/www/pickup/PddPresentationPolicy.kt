@@ -22,6 +22,20 @@ object PddPresentationPolicy {
 
     fun onPlatformLeft(): Boolean = false
 
+    /**
+     * Logged-out/verification cards never expose the inline webpage; the same WebView
+     * only shows inline inside the shared card once the official identity code is ready.
+     */
+    fun showInlineWeb(stage: PddStage, fullscreen: Boolean, loggingOut: Boolean): Boolean =
+        !fullscreen && !loggingOut && stage == PddStage.READY
+
+    /** Compact card mode crops the official page to the barcode visible area only in the READY card. */
+    fun compactCardMode(stage: PddStage, fullscreen: Boolean): Boolean =
+        stage == PddStage.READY && !fullscreen
+
+    /** The shared 扫码登录 action always opens the full-screen official page directly. */
+    fun loginActionOpensFullscreen(): Boolean = true
+
     /** Presentation changes must never trigger a WebView load or lost verification state. */
     fun presentationChangeReloadsWebView(): Boolean = false
 }

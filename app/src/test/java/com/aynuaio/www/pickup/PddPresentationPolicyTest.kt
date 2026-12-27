@@ -45,4 +45,22 @@ class PddPresentationPolicyTest {
     @Test fun leavingPlatformOrResettingClosesFullscreen() {
         assertFalse(PddPresentationPolicy.onPlatformLeft())
     }
+
+    @Test fun loggedOutAndVerificationCardsHideWebPageAndLoginOpensFullscreen() {
+        for (stage in listOf(PddStage.IDLE, PddStage.NEED_LOGIN, PddStage.WAITING_CONFIRMATION, PddStage.VERIFICATION, PddStage.LOADING_IDENTITY, PddStage.DEGRADED)) {
+            assertFalse("card must not expose webpage in $stage", PddPresentationPolicy.showInlineWeb(stage, fullscreen = false, loggingOut = false))
+        }
+        assertTrue(PddPresentationPolicy.showInlineWeb(PddStage.READY, fullscreen = false, loggingOut = false))
+        assertFalse(PddPresentationPolicy.showInlineWeb(PddStage.READY, fullscreen = true, loggingOut = false))
+        assertFalse(PddPresentationPolicy.showInlineWeb(PddStage.READY, fullscreen = false, loggingOut = true))
+        assertTrue(PddPresentationPolicy.loginActionOpensFullscreen())
+    }
+
+    @Test fun compactCardModeOnlyInReadyCardAndNeverInFullscreen() {
+        assertTrue(PddPresentationPolicy.compactCardMode(PddStage.READY, fullscreen = false))
+        assertFalse("fullscreen shows the original official page", PddPresentationPolicy.compactCardMode(PddStage.READY, fullscreen = true))
+        for (stage in listOf(PddStage.IDLE, PddStage.NEED_LOGIN, PddStage.WAITING_CONFIRMATION, PddStage.VERIFICATION, PddStage.LOADING_IDENTITY, PddStage.EXPIRED)) {
+            assertFalse(PddPresentationPolicy.compactCardMode(stage, fullscreen = false))
+        }
+    }
 }
