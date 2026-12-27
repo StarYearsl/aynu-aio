@@ -81,6 +81,35 @@ internal fun PickupIdentitySection(controller: PickupIdentityController, active:
         }
         if (!active) magnifyCode = null
     }
+    if (controller.appLogoutCleanupPending) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                "取件码",
+                color = AppColors.TextPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.heightIn(min = 36.dp).wrapContentHeight(Alignment.CenterVertically)
+            )
+            BaseCard {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PickupStatusRow(
+                        if (controller.appLogoutCleanupFailed) {
+                            "取件平台登录状态清除失败，已阻止继续使用原会话。请重试或清除应用数据。"
+                        } else {
+                            "正在清除取件平台登录状态，完成前无法使用取件码…"
+                        }
+                    )
+                    if (controller.appLogoutCleanupFailed) {
+                        Button(
+                            onClick = controller::retryAppLogoutCleanup,
+                            shape = RoundedCornerShape(14.dp)
+                        ) { Text("重试清理") }
+                    }
+                }
+            }
+        }
+        return
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
             "取件码",

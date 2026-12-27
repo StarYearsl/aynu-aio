@@ -33,7 +33,7 @@ object PrefsHelper {
         "userProfileCardOrder", "userProfileHiddenCards", "userSettingsCardOrder",
         "userSettingsHiddenCards", "userFeatureCardOrder", "themeMode",
         "electricityEnabled", "pickupPlatform", "pddPickupEverReady",
-        "trendRange", "trendChartType", "trendCollapsed"
+        "pickupLogoutCleanupPending", "trendRange", "trendChartType", "trendCollapsed"
     )
 
     @Volatile private lateinit var prefs: SharedPreferences
@@ -423,6 +423,10 @@ object PrefsHelper {
      */
     var pddPickupEverReady: Boolean get() = uiBoolean("pddPickupEverReady", false)
         set(v) = uiPrefs.edit().putBoolean("pddPickupEverReady", v).apply()
+
+    /** 应用级注销后取件 WebView 清理尚未确认完成时持久化，阻止跨进程复用旧会话。 */
+    var pickupLogoutCleanupPending: Boolean get() = uiBoolean("pickupLogoutCleanupPending", false)
+        set(v) = uiPrefs.edit().putBoolean("pickupLogoutCleanupPending", v).apply()
 
     /**
      * 消费趋势卡片的视图状态（跨会话保留）。

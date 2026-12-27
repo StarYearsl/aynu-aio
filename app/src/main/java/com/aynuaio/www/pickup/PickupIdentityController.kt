@@ -101,6 +101,10 @@ class PickupIdentityController(
         private set
     var pddSecureBridgeAvailable by mutableStateOf(true)
         private set
+    var appLogoutCleanupPending by mutableStateOf(PrefsHelper.pickupLogoutCleanupPending)
+        private set
+    var appLogoutCleanupFailed by mutableStateOf(false)
+        private set
     var toast by mutableStateOf<String?>(null)
 
     private var taobaoActive = false
@@ -111,10 +115,17 @@ class PickupIdentityController(
     private var awaitingPddExternalReturn = false
     private var qrCleanupJob: Job? = null
 
+    init {
+        if (appLogoutCleanupPending) startAppLogoutCleanup()
+    }
+
+    private fun isPickupBlocked(): Boolean =
+        PickupLogoutPolicy.blocksPickupAccess(appLogoutCleanupPending, appLogoutCleanupFailed)
+
     // ── Platform selection ──
 
     fun selectPlatform(platform: PickupPlatform) {
-        if (platform == selectedPlatform) return
+        if (isPickupBlocked() || platform == selectedPlatform) return
         if (selectedPlatform == PickupPlatform.TAOBAO) setTaobaoActive(false)
         if (selectedPlatform == PickupPlatform.PDD) qrTempStore.delete()
         selectedPlatform = platform
@@ -133,6 +144,7 @@ class PickupIdentityController(
     // ── Taobao route 2 ──
 
     fun setTaobaoActive(active: Boolean) {
+        if (active && isPickupBlocked()) return
         if (active == taobaoActive) return
         taobaoActive = active
         if (!active) {
@@ -155,6 +167,7 @@ class PickupIdentityController(
     }
 
     fun refreshTaobao() {
+        if (isPickupBlocked()) return
         if (taobaoAutoBlocked) taobaoAutoBlocked = false
         val last = taobao.lastAttemptAt
         if (!taobaoActive) return
@@ -166,7 +179,7 @@ class PickupIdentityController(
     }
 
     private fun fetchTaobao(manual: Boolean) {
-        if (!taobaoActive) return
+        if (isPickupBlocked() || !taobaoActive) return
         if (taobaoJob?.isActive == true) return
         val startedAt = now()
         val last = taobao.lastAttemptAt
@@ -244,6 +257,7 @@ class PickupIdentityController(
         if (taobao.stage == TaobaoStage.READY && taobao.code != null) (taobao.expiresAt - now()).coerceAtLeast(0L) else 0L
 
     fun requestTaobaoLogin() {
+        if (isPickupBlocked()) return
         taobaoLoginOpen = true
     }
 
@@ -253,6 +267,7 @@ class PickupIdentityController(
 
     fun onTaobaoLoginFinished() {
         taobaoLoginOpen = false
+        if (isPickupBlocked()) return
         taobaoSession++
         cancelTaobaoRequest()
         taobaoAutoBlocked = false
@@ -283,7 +298,7 @@ class PickupIdentityController(
     // ── Pinduoduo official page ──
 
     fun pddOnStage(generation: Long, stage: PddStage, message: String?) {
-        if (generation != pddGeneration || selectedPlatform != PickupPlatform.PDD) return
+        if (isPickupBlocked() || generation != pddGeneration || selectedPlatform != PickupPlatform.PDD) return
         val previous = pdd.stage
         if (previous != stage) log("PDD", stage.name, 0, null, 0L, stage == PddStage.READY)
         pdd = PddUiState(stage = stage, message = message, generation = generation)
@@ -296,12 +311,13 @@ class PickupIdentityController(
     }
 
     fun requestPddFullscreen() {
+        if (isPickupBlocked()) return
         val next = PddPresentationPolicy.onManualRequested(selectedPlatform, pddLoggingOut)
         if (next && selectedPlatform == PickupPlatform.PDD) pddFullscreen = true
     }
 
     fun pddRequestFullscreen(generation: Long) {
-        if (generation != pddGeneration) return
+        if (isPickupBlocked() || generation != pddGeneration) return
         if (PddPresentationPolicy.onQrEntryRequested(selectedPlatform, pddLoggingOut)) {
             pddFullscreen = true
         }
@@ -322,7 +338,7 @@ class PickupIdentityController(
     }
 
     fun handlePddQrPayload(generation: Long, base64Png: String, userConfirmed: Boolean = false) {
-        if (generation != pddGeneration || selectedPlatform != PickupPlatform.PDD) return
+        if (isPickupBlocked() || generation != pddGeneration || selectedPlatform != PickupPlatform.PDD) return
         if (!PddNativeBridgePolicy.canDeliverQrPayload(pddSecureBridgeAvailable, userConfirmed)) return
         scope.launch {
             val saved = withContext(Dispatchers.IO) { qrTempStore.save(base64Png) }
@@ -355,6 +371,7 @@ class PickupIdentityController(
     }
 
     fun openPddScanApp() {
+        if (isPickupBlocked()) return
         pddOnExternalReturnPending()
         if (!launchApp(IdentityUrlPolicy.PDD_QR_SCAN_APP_LINK)) {
             toast = "未安装拼多多"
@@ -362,6 +379,7 @@ class PickupIdentityController(
     }
 
     fun openPddIdentityApp() {
+        if (isPickupBlocked()) return
         pddOnExternalReturnPending()
         if (!launchApp(IdentityUrlPolicy.PDD_IDENTITY_APP_LINK)) {
             toast = "未安装拼多多"
@@ -369,7 +387,7 @@ class PickupIdentityController(
     }
 
     fun openPddAppLinkFromWeb(generation: Long, link: String) {
-        if (generation != pddGeneration || selectedPlatform != PickupPlatform.PDD) return
+        if (isPickupBlocked() || generation != pddGeneration || selectedPlatform != PickupPlatform.PDD) return
         if (!IdentityUrlPolicy.isOfficialPddAppLink(link)) return
         pddOnExternalReturnPending()
         if (!launchApp(link)) toast = "未安装拼多多"
@@ -380,7 +398,7 @@ class PickupIdentityController(
     }
 
     fun retryPdd() {
-        if (selectedPlatform != PickupPlatform.PDD || pddLoggingOut) return
+        if (isPickupBlocked() || selectedPlatform != PickupPlatform.PDD || pddLoggingOut) return
         pddGeneration++
         pddFullscreen = PddPresentationPolicy.onPlatformLeft()
         awaitingPddExternalReturn = false
@@ -436,6 +454,7 @@ class PickupIdentityController(
         PrefsHelper.pddPickupEverReady = pddEverReadyHint
         awaitingPddExternalReturn = false
         pdd = PddUiState(stage = PddStage.IDLE, message = null, generation = pddGeneration)
+        taobaoActive = false
         taobaoSession++
         cancelTaobaoRequest()
         taobaoLoginOpen = false
@@ -444,14 +463,44 @@ class PickupIdentityController(
         qrCleanupJob?.cancel()
         qrCleanupJob = null
         scope.launch(Dispatchers.IO) { qrTempStore.delete() }
+        // 在清除确认前保持门禁并持久化，进程被杀后的下次启动也不会复用旧 Cookie。
+        appLogoutCleanupPending = true
+        appLogoutCleanupFailed = false
+        PrefsHelper.pickupLogoutCleanupPending = true
+        startAppLogoutCleanup()
+    }
+
+    fun retryAppLogoutCleanup() {
+        if (!appLogoutCleanupPending || !appLogoutCleanupFailed) return
+        appLogoutCleanupFailed = false
+        startAppLogoutCleanup()
+    }
+
+    private fun startAppLogoutCleanup() {
         val sites = (IdentityUrlPolicy.pddLogoutSites() + IdentityUrlPolicy.taobaoLogoutSites()).distinct()
-        if (!SiteDataCleaner.isSupported()) {
-            toast = "当前系统 WebView 不支持单站点退出，请手动退出取件平台"
-            return
+        SiteDataCleaner.clearSites(sites) { siteOk ->
+            when (PickupLogoutPolicy.afterSiteClear(siteOk)) {
+                PickupLogoutPolicy.Stage.DONE -> finishAppLogoutCleanup()
+                PickupLogoutPolicy.Stage.FALLBACK_CLEAR_ALL,
+                PickupLogoutPolicy.Stage.BLOCKED -> {
+                    SiteDataCleaner.clearAll { allOk ->
+                        when (PickupLogoutPolicy.afterClearAll(allOk)) {
+                            PickupLogoutPolicy.Stage.DONE -> finishAppLogoutCleanup()
+                            else -> {
+                                appLogoutCleanupFailed = true
+                                toast = "取件平台登录状态清除失败，已阻止继续使用，请重试或清除应用数据"
+                            }
+                        }
+                    }
+                }
+            }
         }
-        SiteDataCleaner.clearSites(sites) { ok ->
-            if (!ok) toast = "取件平台登录状态清除失败，请手动退出"
-        }
+    }
+
+    private fun finishAppLogoutCleanup() {
+        appLogoutCleanupPending = false
+        appLogoutCleanupFailed = false
+        PrefsHelper.pickupLogoutCleanupPending = false
     }
 
     fun cleanup() {

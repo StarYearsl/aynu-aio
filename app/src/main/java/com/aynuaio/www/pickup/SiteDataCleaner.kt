@@ -9,9 +9,9 @@ import androidx.webkit.WebStorageCompat
 import java.util.concurrent.Executor
 
 /**
- * Per-site logout via AndroidX WebKit. Never calls global CookieManager.removeAllCookies()
- * and never reads cookie values. When the feature is unavailable the caller must report
- * the limitation instead of clearing another platform's session.
+ * Logout helpers via AndroidX WebKit. Prefers per-site deletion; [clearAll] is the
+ * explicit app-level fallback used when per-site deletion is unsupported or fails
+ * during full logout (both pickup platforms are being cleared).
  */
 object SiteDataCleaner {
     private val main = Handler(Looper.getMainLooper())
@@ -72,6 +72,33 @@ object SiteDataCleaner {
                 finished = true
                 onDone(false)
             }
+        }
+    }
+
+    /** App-level full WebView data clear fallback. Never used for single-platform logout. */
+    fun clearAll(onDone: (Boolean) -> Unit) {
+        try {
+            val cookies = CookieManager.getInstance()
+            cookies.removeAllCookies { success ->
+                var ok = success
+                try {
+                    WebStorage.getInstance().deleteAllData()
+                } catch (_: Exception) {
+                    ok = false
+                } catch (_: LinkageError) {
+                    ok = false
+                }
+                try {
+                    cookies.flush()
+                } catch (_: Exception) {
+                    ok = false
+                }
+                main.post { onDone(ok) }
+            }
+        } catch (_: Exception) {
+            main.post { onDone(false) }
+        } catch (_: LinkageError) {
+            main.post { onDone(false) }
         }
     }
 }
