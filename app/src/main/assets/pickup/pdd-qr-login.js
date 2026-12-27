@@ -123,6 +123,10 @@
      if (officialLabel && officialLabel.textContent && officialLabel.textContent.trim() === '扫码登录') {
       officialLabel.textContent = '扫码登录';
      }
+     if (!officialBtn.__aynuQrEntryBound) {
+      officialBtn.__aynuQrEntryBound = true;
+      officialBtn.addEventListener('click', emitQrEntry, true);
+     }
     }
    } else if (!fallbackBtn) {
     var btn = document.createElement('div');
@@ -131,6 +135,7 @@
     span.textContent = '扫码登录';
     btn.appendChild(span);
     btn.addEventListener('click', function () {
+     emitQrEntry();
      var current = findLoginStore();
      if (current && typeof current.showQRCodeLoginPopup === 'function') {
       current.showQRCodeLoginPopup();
@@ -140,6 +145,11 @@
    }
   }
   return store;
+ }
+
+ function emitQrEntry() {
+  // Boolean-only hint: the native layer opens full-screen before the official QR popup mounts.
+  try { console.info('__AYNU_PDD_QR_ENTRY__:1'); } catch (e) {}
  }
 
  function ensureStyle() {

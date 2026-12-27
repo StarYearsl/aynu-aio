@@ -8,7 +8,9 @@ import android.os.Build
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.webkit.WebView
+import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -49,6 +51,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner as ComposeLocalLifecycleOwner
 import com.aynuaio.www.pickup.IdentityCodePolicy
 import com.aynuaio.www.pickup.IdentityUrlPolicy
+import com.aynuaio.www.pickup.PddFullscreenHost
 import com.aynuaio.www.pickup.PddIdentityWebView
 import com.aynuaio.www.pickup.PddStage
 import com.aynuaio.www.pickup.PickupIdentityController
@@ -335,10 +338,6 @@ private fun TaobaoLoginDialog(onCancel: () -> Unit, onDone: () -> Unit) {
         val holder = remember { arrayOfNulls<TaobaoLoginWebView>(1) }
         var loadMessage by remember { mutableStateOf<String?>(null) }
 
-        DisposableEffect(dialogWindow) {
-            dialogWindow?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            onDispose {}
-        }
         DisposableEffect(lifecycle, dialogWindow) {
             val observer = LifecycleEventObserver { _, event ->
                 when (event) {
@@ -425,7 +424,6 @@ private fun MagnifyDialog(code: String, remainingProvider: () -> Long, onClose: 
         }
         DisposableEffect(dialogWindow, foreground) {
             if (dialogWindow != null) {
-                dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 val attrs = dialogWindow.attributes
                 attrs.screenBrightness = PickupIdentityPolicy.brightnessForMagnified(true, foreground)
                     ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
@@ -498,6 +496,9 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
     var confirmLogout by remember { mutableStateOf(false) }
     var pendingQr by remember { mutableStateOf<Pair<Long, String>?>(null) }
     val webHolder = remember { arrayOfNulls<PddIdentityWebView>(1) }
+    val inlineHolder = remember { arrayOfNulls<FrameLayout>(1) }
+    val activity = remember(context) { context.findHostActivity() }
+    val fullscreenHost = remember(activity) { activity?.let { PddFullscreenHost(it) } }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val pending = pendingQr
         pendingQr = null
@@ -508,6 +509,14 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
         }
     }
     val loggingOut = controller.pddLoggingOut
+    val fullscreen = controller.pddFullscreen && !loggingOut
+
+    DisposableEffect(fullscreenHost) {
+        onDispose { fullscreenHost?.destroy() }
+    }
+    if (fullscreen) {
+        BackHandler { controller.collapsePddFullscreen() }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (loggingOut) {
@@ -517,8 +526,20 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                 Text("正在退出…", color = AppColors.TextSecondary, fontSize = 13.sp)
             }
         } else {
-            pddStatusMessage(stage, controller.pdd.message)?.let { text ->
-                Text(text, color = AppColors.TextSecondary, fontSize = 13.sp)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val statusText = pddStatusMessage(stage, controller.pdd.message)
+                if (statusText != null) {
+                    Text(statusText, Modifier.weight(1f), color = AppColors.TextSecondary, fontSize = 13.sp)
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                TextButton(
+                    onClick = controller::requestPddFullscreen,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) { Text("全屏", fontSize = 13.sp) }
             }
             key(controller.pddGeneration) {
                 val initialStarted = remember { booleanArrayOf(false) }
@@ -530,6 +551,8 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                 AndroidView(
                     modifier = Modifier.fillMaxWidth().height(webHeight),
                     factory = { ctx ->
+                        val inline = FrameLayout(ctx)
+                        inlineHolder[0] = inline
                         PddIdentityWebView(
                             ctx,
                             controller.pddGeneration,
@@ -550,6 +573,10 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                                     }
                                 }
 
+                                override fun onRequestFullscreen(generation: Long) {
+                                    controller.pddRequestFullscreen(generation)
+                                }
+
                                 override fun onExternalAppLink(generation: Long, link: String) {
                                     controller.openPddAppLinkFromWeb(generation, link)
                                 }
@@ -563,6 +590,13 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                                 }
                             }
                         ).also { web ->
+                            inline.addView(
+                                web,
+                                FrameLayout.LayoutParams(
+                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                                    FrameLayout.LayoutParams.MATCH_PARENT
+                                )
+                            )
                             webHolder[0] = web
                             if (active && !initialStarted[0]) {
                                 initialStarted[0] = true
@@ -575,13 +609,19 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                                 }
                                 false
                             }
+                            if (fullscreen) {
+                                fullscreenHost?.show(web, inline, "拼多多") { controller.collapsePddFullscreen() }
+                            }
                         }
+                        inline
                     }
                 )
                 DisposableEffect(controller.pddGeneration) {
                     onDispose {
+                        fullscreenHost?.destroy()
                         webHolder[0]?.destroyPage()
                         webHolder[0] = null
+                        inlineHolder[0] = null
                     }
                 }
                 DisposableEffect(active, controller.pddGeneration) {
@@ -600,6 +640,16 @@ private fun PddPlatformCard(controller: PickupIdentityController, active: Boolea
                         web?.onBackgroundPaused()
                     }
                     onDispose {}
+                }
+                SideEffect {
+                    val host = fullscreenHost ?: return@SideEffect
+                    val web = webHolder[0] ?: return@SideEffect
+                    val inline = inlineHolder[0] ?: return@SideEffect
+                    if (fullscreen) {
+                        host.show(web, inline, "拼多多") { controller.collapsePddFullscreen() }
+                    } else {
+                        host.hideTo(inline)
+                    }
                 }
             }
             Row(

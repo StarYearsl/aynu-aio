@@ -95,6 +95,8 @@ class PickupIdentityController(
         private set
     var pddGeneration = 0L
         private set
+    var pddFullscreen by mutableStateOf(false)
+        private set
     var toast by mutableStateOf<String?>(null)
 
     private var taobaoActive = false
@@ -113,6 +115,7 @@ class PickupIdentityController(
         if (selectedPlatform == PickupPlatform.PDD) qrTempStore.delete()
         selectedPlatform = platform
         PrefsHelper.pickupPlatform = platform.key
+        pddFullscreen = PddPresentationPolicy.onPlatformLeft()
         if (platform == PickupPlatform.PDD) {
             pdd = PddUiState(stage = PddStage.IDLE, message = null, generation = pddGeneration)
         }
@@ -278,8 +281,26 @@ class PickupIdentityController(
 
     fun pddOnStage(generation: Long, stage: PddStage, message: String?) {
         if (generation != pddGeneration || selectedPlatform != PickupPlatform.PDD) return
-        if (pdd.stage != stage) log("PDD", stage.name, 0, null, 0L, stage == PddStage.READY)
+        val previous = pdd.stage
+        if (previous != stage) log("PDD", stage.name, 0, null, 0L, stage == PddStage.READY)
         pdd = PddUiState(stage = stage, message = message, generation = generation)
+        pddFullscreen = PddPresentationPolicy.onStageChanged(previous, stage, pddFullscreen)
+    }
+
+    fun requestPddFullscreen() {
+        val next = PddPresentationPolicy.onManualRequested(selectedPlatform, pddLoggingOut)
+        if (next && selectedPlatform == PickupPlatform.PDD) pddFullscreen = true
+    }
+
+    fun pddRequestFullscreen(generation: Long) {
+        if (generation != pddGeneration) return
+        if (PddPresentationPolicy.onQrEntryRequested(selectedPlatform, pddLoggingOut)) {
+            pddFullscreen = true
+        }
+    }
+
+    fun collapsePddFullscreen() {
+        pddFullscreen = PddPresentationPolicy.onCollapsed()
     }
 
     fun pddOnExternalReturnPending() {
@@ -352,6 +373,7 @@ class PickupIdentityController(
     fun retryPdd() {
         if (selectedPlatform != PickupPlatform.PDD || pddLoggingOut) return
         pddGeneration++
+        pddFullscreen = PddPresentationPolicy.onPlatformLeft()
         awaitingPddExternalReturn = false
         pdd = PddUiState(stage = PddStage.IDLE, message = null, generation = pddGeneration)
     }
@@ -359,6 +381,7 @@ class PickupIdentityController(
     fun pddOnWebGone(generation: Long) {
         if (generation != pddGeneration || selectedPlatform != PickupPlatform.PDD) return
         pddGeneration++
+        pddFullscreen = PddPresentationPolicy.onPlatformLeft()
         pdd = PddUiState(stage = PddStage.DEGRADED, message = "网页组件已停止，请点重试", generation = pddGeneration)
     }
 
@@ -369,6 +392,7 @@ class PickupIdentityController(
         }
         if (pddLoggingOut) return
         pddGeneration++
+        pddFullscreen = PddPresentationPolicy.onPlatformLeft()
         pddLoggingOut = true
         awaitingPddExternalReturn = false
         scope.launch(Dispatchers.IO) { qrTempStore.delete() }
@@ -388,6 +412,7 @@ class PickupIdentityController(
     }
 
     fun cleanup() {
+        pddFullscreen = false
         qrTempStore.delete()
         cancelTaobaoRequest()
         scope.coroutineContext[Job]?.cancel()

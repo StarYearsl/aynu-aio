@@ -36,8 +36,9 @@
 ### 2.3 生命周期、请求隔离、安全与隐私
 
 - `PickupIdentityController` 按平台维护独立状态与 `sessionGeneration`/`requestSeq`：淘宝单飞、3 秒限频、退出/重新登录取消在途请求并作废旧结果；拼多多每次重建 WebView 递增 `generation`，旧回调直接丢弃。
-- `OtherScreen` 观察生命周期：进入后台暂停 WebView（`onPause` + 暂停页面投影轮询 + 停止可见性轮询 + flush Cookie），停止淘宝倒计时/取消在途请求；回到前台淘宝按需刷新一次，拼多多重载官方入口一次（含从官方 App 返回的恢复流程）；只有已出码且未过期才保持展示，不持久化任何码值或截图。
-- 「其他」页在前台时 Activity 加 `FLAG_SECURE` 防截图/最近任务预览；淘宝登录弹窗与放大弹窗各自窗口再加 `FLAG_SECURE`。
+- `OtherScreen` 观察生命周期：进入后台暂停 WebView（`onPause` + 暂停页面投影轮询 + 停止可见性轮询 + flush Cookie），停止淘宝倒计时/取消在途请求；回到前台淘宝按需刷新一次，拼多多在官方登录/验证页保留同一文档并只执行官方 `onResume`/只读观察（身份码页只重查可见性，见第 8 节）；只有已出码且未过期才保持展示，不持久化任何码值或截图。
+- 前台截屏按用户新要求放开：取件码功能不再对「其他」页、两平台登录/验证页、条码放大弹窗或拼多多全屏层设置 `FLAG_SECURE`；仅在 Android 13+（API 33+）停留「其他」页时调用 `Activity.setRecentsScreenshotEnabled(false)` 关闭最近任务截图预览，离开时恢复 `true`，不改变其他页面/业务的安全策略。API 26–32 无系统级“仅隐藏最近任务预览”的公开接口，因此这些版本不做最近任务预览保护（限制见第 9 节）。
+- 拼多多全屏（r3）：`PddFullscreenHost` 通过原生覆盖层复用并转移同一个 `PddIdentityWebView` 实例（不重建、不 `loadUrl`、不丢失验证页输入/弹窗），顶部 44dp 紧凑返回栏，按系统栏与输入法 insets 留白并随键盘缩放，网页在全屏 WebView 内正常滚动；扫码登录入口点击/官方弹窗打开即全屏，验证页自动全屏，出码后自动回卡片，卡片保留「全屏」手动入口，顶部返回/系统返回可收起并重开同一文档。
 - 不启用 WebView 调试、不注册 JS Bridge；拼多多 WebView 拒绝所有权限请求（定位/相机等），吞掉页面 console，不写入日志。
 - 日志脱敏：新增日志仅记录 `platform/stage/http/ret(白名单)/elapsed/session` 六项布尔/枚举信息，不记录 URL 参数、Cookie、账号、码值或原始响应；`pdd-qr-login.js`/`pdd-same-origin.js` 不读取令牌，原生拼多多层不读取 Cookie 值。
 
@@ -70,9 +71,10 @@
 - `app/src/main/assets/pickup/pdd-qr-login.js`、`pdd-same-origin.js`（HandyCode v0.8.8 改编，MIT，文件头说明改动）
 - `app/src/main/assets/pickup/pdd-auth-observer.js`（本仓库新增：只读观察官方登录页/验证页自身 ticket 成功布尔状态，不读取/发送/重放请求）
 - `app/src/main/java/com/aynuaio/www/pickup/PddAuthRecoveryPolicy.kt`（返回前台/跳转/失败阶段脱敏策略）
+- `app/src/main/java/com/aynuaio/www/pickup/PddPresentationPolicy.kt`、`PddFullscreenHost.kt`（r3：全屏呈现规则与复用同一 WebView 的原生全屏宿主）
 - `app/src/main/assets/licenses/HandyCode-LICENSE.txt`、`Apache-2.0.txt`
 - `licenses/HandyCode-LICENSE.txt`、`Apache-2.0.txt`
-- `app/src/test/java/com/aynuaio/www/pickup/` 下 7 个测试类（35 个新用例）
+- `app/src/test/java/com/aynuaio/www/pickup/` 下 8 个测试类（41 个新用例）
 - `THIRD_PARTY_NOTICES.md`、`docs/pickup-identity-delivery.md`
 
 ## 4. 构建与测试证据（2026-12-27，本机）
@@ -82,7 +84,7 @@
 BUILD SUCCESSFUL
 ```
 
-- **全量 JVM 单元测试**：`183 tests, 0 failures, 0 errors`（结果 XML：`app/build/test-results/testDebugUnitTest/`）。其中新增 `/pickup` 测试 35 项：
+- **全量 JVM 单元测试**：`189 tests, 0 failures, 0 errors`（结果 XML：`app/build/test-results/testDebugUnitTest/`）。其中新增 `/pickup` 测试 41 项：
   - `IdentityCodePolicyTest` 6 项：严格 CS10（`CS10` + 16 位 = 20 位，与原型 `CS`+18 位一致；旧 18 位假设被拒绝）、秒/毫秒/Unix 时间戳到期解析与上限、过期/未知值拒绝、ret 白名单、倒计时格式、日志脱敏。
   - `IdentityUrlPolicyTest` 6 项：淘宝登录域/HTTP 升级/危险 scheme/伪造域/用户信息；拼多多仅精确 `m.pinduoduo.net` HTTPS；官方 deep link 精确匹配；仅拦截官方公开 CDN 路径；safeLocation 只保留协议+主机；两平台退出站点互不交叉。
   - `TaobaoIdentityProviderTest` 9 项：合成 20 位 CS10 fixture 验证路线 2 请求 URL/签名/请求头/Cookie、token 变化才单次重试、无 Cookie 不发网络请求、CS80/CS20/旧 18 位/21 位明确拒绝且拒绝结果与日志不记录码值、缺期限/过期/未绑手机号、验证/风控/5xx/网络/畸形响应分类、Cookie 解析与 MD5。
@@ -90,12 +92,13 @@ BUILD SUCCESSFUL
   - `Code128RoundTripTest` 1 项：合成 20 位 CS10 经 ZXing Code128 编码带静区并可被 ZXing 解码回原文。
   - `PddBundleAdapterTest` 1 项：合成官方组件锚点可局部适配；锚点歧义/变化/已适配/无关 chunk 时 fail-closed。
   - `PddAuthRecoverySequenceTest` 7 项：合成状态序列回归——复现 `WAITING_CONFIRMATION → QR_TEMP_SAVED → 11/13s → LOADING_IDENTITY → 655/735ms → NEED_LOGIN` 旧时序并断言返回前台保持登录页、不重载入口、不回到 NEED_LOGIN；官方 ticket 成功仅进入身份页一次；验证页返回不重载；首页跳转最多一次且二次停止不成环；失败提示按阶段脱敏不含 URL 参数/令牌/码值。
+  - `PddPresentationPolicyTest` 6 项：r3 全屏呈现状态回归——验证页自动全屏、出码自动回卡片、手动收起后重复验证状态不强制重开而新验证周期重新自动全屏、扫码入口点击仅对活动拼多多生效、手动全屏/收起不要求重载 WebView、离开平台复位。
 - **JS 语法检查**：`node --check` 通过全部 6 个 `app/src/main/assets/pickup/*.js`。
-- **可安装测试 APK（第 2 版，含两项真机修复，同一签名、不同文件名）**：
-  - 路径：`app/build/aynu-aio-26.12.31-pickup-identity-test-r2.apk`（旧 `...-test.apk` 已被本版取代）
+- **可安装测试 APK（第 3 版 r3，含拼多多全屏验证与截屏策略调整，同一签名、独立文件名）**：
+  - 路径：`app/build/aynu-aio-26.12.31-pickup-identity-test-r3.apk`（r2 及更早 APK 已被本版取代）
   - 原始构建产物：`app/build/outputs/apk/release/app-release.apk`
-  - 包名 `com.aynuaio.www`，`versionCode=261231`，`versionName=26.12.31`，minSdk 26 / targetSdk 36，大小 2,231,779 字节
-  - SHA-256：`8A88372BC5C0CC1550E21ECA98125F7074C057D1F183CC1AAD5AAD5F1DAA8115`
+  - 包名 `com.aynuaio.www`，`versionCode=261231`，`versionName=26.12.31`，minSdk 26 / targetSdk 36，大小 2,231,907 字节
+  - SHA-256：`CD56611C4B7C4995FBF7D7EC59E44DCCA5B6C5449A373439D4A4727C5045AE11`
   - 签名：APK Signature Scheme v2 验证通过，证书 DN `CN=AYNU, OU=Dev, O=AYNU, L=Anyang, ST=Henan, C=CN`，证书 SHA-256 `7be933a56d7df985add3796b2d9289336a7c48ad8cac7ba72581e6dc606817d8`，与已有 `app/build/check-261231.apk` 相同（同包名/同证书，可覆盖安装）。
 - **说明**：本机 `PATH` 中存在一个带引号的异常项，Gradle Test Executor 启动测试 JVM 时会被 `java.library.path` 参数影响；测试运行前在命令行清理了该环境项（未修改仓库或系统配置）。本机无 emulator 可执行文件、无 system image、`adb devices` 为空，因此未运行 UI 自动化/WebView 真机/模拟器验收。
 
@@ -157,3 +160,39 @@ BUILD SUCCESSFUL
   - 失败提示改为简洁阶段化脱敏文案（官方登录页/官方验证页/官方身份码页/官方跳转/登录二维码），不含 URL 参数、Cookie、令牌或码值。
 - **合成回归**：`PddAuthRecoverySequenceTest`（7 项）覆盖旧时序复现、返回前台保持登录页、无 ticket 不跳转、ticket 成功仅进入一次、验证页返回、首页跳转一次性守卫、失败阶段脱敏。
 - **待真机验证**：r2 上重新扫码并在官方 App 确认后返回，本 App 应停留在官方登录页等待完成（不立即重载），官方 ticket 完成后只进入官方身份码页一次；需复验二次验证、双端共存、码刷新及驿站过闸。
+
+## 9. 真机反馈修复记录（第 3 版 r3）：拼多多全屏验证与截屏策略调整
+
+### 9.1 用户反馈（r2 真机）
+
+- 淘宝已 `READY` 正常（20 位 CS10）。
+- 拼多多 `16:13:59 VERIFICATION`：官方验证页显示在卡片内窗口过小，看不到确认按钮。
+- 新要求：点击拼多多扫码登录即全屏；验证页自动全屏；卡片保留手动全屏入口；返回可收起并重新打开；成功出码自动回卡片；全程沿用同一个 WebView，不重载、不丢验证状态。全屏顶部返回栏要紧凑，避让系统栏/键盘，网页正常滚动，无卡片裁切或脚本遮挡验证按钮。同时移除取件码功能对其他页、两平台登录验证与条码放大等窗口的前台防截屏，仅在系统支持时保留独立的最近任务预览保护；不得改动其他业务安全策略或淘宝出码。
+
+### 9.2 实现证据
+
+- **同一 WebView 复用**：新增 `PddFullscreenHost`（原生覆盖层，挂在 Activity `android.R.id.content` 上），通过 `removeView/addView` 把已有的 `PddIdentityWebView` 实例在卡片内 `FrameLayout` 与全屏 `FrameLayout` 之间转移；全屏进入/收起/重开/出码回卡片都不创建新 WebView、不调用 `loadUrl`、不重置 generation、不清除 JS/DOM 状态。`PddPresentationPolicy.presentationChangeReloadsWebView()` 固定为 `false` 并由单测锁定。
+- **触发规则**：
+  - `pdd-qr-login.js` 在官方/兜底「扫码登录」按钮点击时发出只含布尔含义的 `__AYNU_PDD_QR_ENTRY__:1`；原生 `PddIdentityWebView` 收到后回调 `onRequestFullscreen`；官方二维码弹窗打开（`__AYNU_PDD_LOGIN_MODAL__:open`）时也作为兜底请求全屏。因此点击扫码登录即立刻全屏，随后官方弹窗直接在全屏层内显示。
+  - 官方页面导航到验证页（`VERIFICATION`）时 `PickupIdentityController.pddOnStage` 经 `PddPresentationPolicy.onStageChanged` 自动进入全屏；若用户已手动收起，同一阶段重复回调不会强制重开（`previous == next` 保持当前状态），新的验证周期（其他阶段→`VERIFICATION`）会重新自动全屏。
+  - 官方身份码可见（`READY`）时策略自动关闭全屏，同一 WebView 回到卡片显示身份码；手动在 `READY` 打开全屏不会被同名阶段回调强制关闭。
+  - 卡片状态行右侧保留「全屏」手动入口；顶部「‹ 返回」44dp 紧凑栏与系统返回键（Compose `BackHandler`）均只收起全屏，回到卡片后再次点「全屏」重开同一页面。
+- **系统栏/键盘/滚动**：全屏根布局按 `WindowInsetsCompat.Type.systemBars()` 与 `ime()` 设置左/上/右/下 padding（底部取导航栏与 IME 较大值），全屏期间切换 `SOFT_INPUT_ADJUST_RESIZE` 并在收起时恢复原值；WebView 直接占据剩余高度且无外层滚动容器，网页由官方页面自身正常滚动；覆盖层不注入任何卡片样式或遮挡元素（`pdd-auth-observer.js` 仅观察 XHR/fetch 完成布尔值，`pdd-layout.js` 仅在 `/mdkd/package` 身份码页运行，验证页只保留官方页面本身）。
+- **截屏策略调整**：
+  - 删除 `OtherScreen` 的 `FLAG_SECURE` 逻辑，删除淘宝登录弹窗与条码放大弹窗窗口的 `FLAG_SECURE`；拼多多全屏覆盖层也不设置 `FLAG_SECURE`。取件码功能现在允许前台截屏。
+  - 在「其他」页处于前台（tab 3 激活）时，若系统为 Android 13+（API 33+），调用 `Activity.setRecentsScreenshotEnabled(false)` 独立关闭最近任务截图预览；离开该页或销毁时恢复 `true`，不影响其他页面的最近任务预览与截屏能力。API 26–32 没有仅关闭最近任务预览的公开 API，因此不做该保护（仅保留前台截屏放开）。
+  - 未触碰 `QrScannerActivity`、登录/Token、日志脱敏等其他业务安全策略；淘宝路线 2、CS10 校验、Code128 绘制与放大逻辑未改动（仅按新要求移除其放大弹窗的 `FLAG_SECURE`）。
+
+### 9.3 测试与交付物
+
+- 新增 `PddPresentationPolicyTest`（6 项）合成状态序列测试，覆盖验证自动全屏、出码回卡片、手动收起后重复同阶段不强制重开、新周期自动全屏、扫码入口仅活动拼多多生效、手动全屏/收起不重载、离开平台复位。
+- 全量 JVM 单元测试：`189 tests, 0 failures, 0 errors`；`node --check` 通过全部 6 个 JS 资源；`:app:testDebugUnitTest :app:assembleRelease` 成功。
+- **r3 APK**：`app/build/aynu-aio-26.12.31-pickup-identity-test-r3.apk`
+  - 大小 2,231,907 字节；SHA-256 `CD56611C4B7C4995FBF7D7EC59E44DCCA5B6C5449A373439D4A4727C5045AE11`
+  - 包名 `com.aynuaio.www`、`versionCode=261231`、`versionName=26.12.31`、minSdk 26 / targetSdk 36；v2 签名验证通过，证书 SHA-256 `7be933a56d7df985add3796b2d9289336a7c48ad8cac7ba72581e6dc606817d8`（同签名可覆盖安装）。
+
+### 9.4 待真机验证与限制
+
+- 待真机复验：拼多多点击官方「扫码登录」立即全屏并在全屏内展示二维码；扫码后进入验证页自动全屏，确认按钮完整可见且页面可滚动、键盘弹起不遮挡输入/按钮；顶部返回/系统返回收起后卡片显示同一验证页（不重载、输入不丢），再次点「全屏」仍为同一验证页；验证通过/出码后自动回到卡片显示官方身份码；从官方 App 返回、切后台/恢复、横竖屏旋转、进程重建均安全。
+- 待真机复验：前台可在「其他」页、两平台登录/验证页、放大弹窗截屏；Android 13+ 最近任务中不出现敏感页面截图预览，离开「其他」页后其他页最近任务预览恢复；Android 8–12 无最近任务预览保护属系统 API 限制。
+- 本机无真机/模拟器/AVD，全屏宿主、系统栏/IME insets 与 WebView 重挂载行为仅通过编译、纯策略单测与代码路径检查验证，未进行设备级 UI 自动化。

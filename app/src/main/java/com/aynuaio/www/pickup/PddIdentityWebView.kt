@@ -46,6 +46,7 @@ class PddIdentityWebView(
     interface Listener {
         fun onStage(generation: Long, stage: PddStage, message: String?)
         fun onQrPayload(generation: Long, base64Png: String)
+        fun onRequestFullscreen(generation: Long)
         fun onExternalAppLink(generation: Long, link: String)
         fun onNotice(message: String)
         fun onWebGone(generation: Long)
@@ -312,10 +313,19 @@ class PddIdentityWebView(
                     }
                     return true
                 }
+                if (value == PREFIX_QR_ENTRY) {
+                    if (IdentityUrlPolicy.isPddLoginUrl(url)) {
+                        listener.onRequestFullscreen(generation)
+                    }
+                    return true
+                }
                 if (value.startsWith(PREFIX_MODAL)) {
                     if (IdentityUrlPolicy.isPddLoginUrl(url)) {
                         loginModalOpen = value.substring(PREFIX_MODAL.length) == "open"
-                        if (loginModalOpen) homeRedirectUsed = false
+                        if (loginModalOpen) {
+                            homeRedirectUsed = false
+                            listener.onRequestFullscreen(generation)
+                        }
                         listener.onStage(
                             generation,
                             if (loginModalOpen) PddStage.WAITING_CONFIRMATION else PddStage.NEED_LOGIN,
@@ -730,6 +740,7 @@ class PddIdentityWebView(
         private const val AUTH_SIGNED_IN = "__HANDYCODE_PDD_AUTH__:signed-in"
         private const val PREFIX_QR_CONFIRMED = "__AYNU_PDD_QR_CONFIRMED__:1"
         private const val PREFIX_AUTH_SETTLED = "__AYNU_PDD_AUTH_SETTLED__:1"
+        private const val PREFIX_QR_ENTRY = "__AYNU_PDD_QR_ENTRY__:1"
 
         /**
          * Boolean-only visibility check of the official projected barcode/QR image.

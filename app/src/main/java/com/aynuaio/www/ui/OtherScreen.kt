@@ -3,7 +3,7 @@ package com.aynuaio.www.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.view.WindowManager
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.aynuaio.www.pickup.PddStage
 import com.aynuaio.www.pickup.PickupIdentityController
 import com.aynuaio.www.pickup.PickupPlatform
 import kotlinx.coroutines.delay
@@ -91,11 +92,25 @@ internal fun OtherScreen(
         }
     }
 
-    // 取件码/登录页属于敏感界面：停留在其他页时开启防截图与任务预览保护。
+    // 取件码页面允许前台截屏；仅在系统支持时（Android 13+）关闭最近任务截图预览。
+    LaunchedEffect(active, pickup.selectedPlatform) {
+        if (!active) {
+            pickup.collapsePddFullscreen()
+        } else if (pickup.selectedPlatform == PickupPlatform.PDD && pickup.pdd.stage == PddStage.VERIFICATION) {
+            // Returning to this tab while the official verification page is still active reopens full-screen.
+            pickup.requestPddFullscreen()
+        }
+    }
     DisposableEffect(active) {
-        val window = context.findHostActivity()?.window
-        if (active) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { if (active) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+        val activity = context.findHostActivity()
+        if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            activity.setRecentsScreenshotEnabled(!active)
+        }
+        onDispose {
+            if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                activity.setRecentsScreenshotEnabled(true)
+            }
+        }
     }
 
     LaunchedEffect(pickup.toast) {
