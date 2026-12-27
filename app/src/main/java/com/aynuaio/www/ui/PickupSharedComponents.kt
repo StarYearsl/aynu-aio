@@ -2,6 +2,8 @@ package com.aynuaio.www.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -11,7 +13,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -88,23 +92,44 @@ internal fun PickupActionBar(
         secondary.forEach { action ->
             TextButton(
                 onClick = action.onClick,
+                colors = ButtonDefaults.textButtonColors(contentColor = AppColors.TextPrimary),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-            ) { Text(action.label, fontSize = 13.sp) }
+            ) { Text(action.label, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
         }
         Spacer(Modifier.weight(1f))
         lowKey.forEach { action ->
             TextButton(
                 onClick = action.onClick,
+                colors = ButtonDefaults.textButtonColors(contentColor = AppColors.TextPrimary),
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
-            ) { Text(action.label, fontSize = 12.sp, color = AppColors.TextSecondary) }
+            ) { Text(action.label, fontSize = 12.sp, fontWeight = FontWeight.Normal) }
         }
         if (onLogout != null) {
             TextButton(
                 onClick = onLogout,
+                colors = ButtonDefaults.textButtonColors(contentColor = AppColors.TextPrimary),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-            ) { Text("退出登录", fontSize = 13.sp) }
+            ) { Text("退出登录", fontSize = 13.sp, fontWeight = FontWeight.Medium) }
         }
     }
+}
+
+/** Shared white rounded barcode quiet-zone frame for both Taobao and Pinduoduo. */
+@Composable
+internal fun PickupBarcodeFrame(
+    visible: Boolean = true,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(
+        modifier.fillMaxWidth().then(
+            if (visible) {
+                Modifier.background(Color.White, RoundedCornerShape(12.dp)).padding(vertical = 8.dp, horizontal = 4.dp)
+            } else Modifier
+        ),
+        contentAlignment = Alignment.Center,
+        content = content
+    )
 }
 
 /**

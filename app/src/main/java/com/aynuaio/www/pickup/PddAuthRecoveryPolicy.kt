@@ -19,7 +19,8 @@ enum class PddFailureReason {
     COMPAT_BUNDLE,
     CODE_TIMEOUT,
     HOME_LOOP,
-    QR_SAVE
+    QR_SAVE,
+    ADAPT_FAILED
 }
 
 /**
@@ -67,6 +68,7 @@ object PddAuthRecoveryPolicy {
             PddFailureReason.CODE_TIMEOUT -> "未显示身份码（阶段：$stage），请重试或打开官方 App"
             PddFailureReason.HOME_LOOP -> "登录跳转异常（阶段：官方跳转），请重试或打开官方 App"
             PddFailureReason.QR_SAVE -> "二维码保存失败（阶段：登录二维码），请改用官方 App 身份码"
+            PddFailureReason.ADAPT_FAILED -> "条码适配失败（阶段：官方身份码页），请全屏查看官方页面"
         }
     }
 

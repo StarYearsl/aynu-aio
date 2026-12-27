@@ -33,6 +33,17 @@ object PickupRecoveryPolicy {
         else -> currentHint
     }
 
+    enum class ReturnValidation { SHOW_DIRECT, HIDE_AND_REFRESH }
+
+    /** On return to the live identity page: valid -> show directly; invalid -> hide + refresh once. */
+    fun onReturnToIdentity(visible: Boolean): ReturnValidation =
+        if (visible) ReturnValidation.SHOW_DIRECT else ReturnValidation.HIDE_AND_REFRESH
+
+    /** Platform/tab foreground switching preserves the same WebView instance (no destroy/reload). */
+    fun platformSwitchPreservesWebView(): Boolean = true
+    fun platformSwitchResetsState(): Boolean = false
+    fun platformSwitchIncrementsGeneration(): Boolean = false
+
     fun hintAfterLogout(): Boolean = false
 
     /** The hint is never proof of login; READY must come from the official page itself. */

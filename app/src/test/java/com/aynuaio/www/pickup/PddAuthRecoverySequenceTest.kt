@@ -205,6 +205,8 @@ class PddAuthRecoverySequenceTest {
         assertTrue(PddAuthRecoveryPolicy.failureMessage(PddFailureReason.HOME_LOOP, home).contains("阶段：官方跳转"))
         assertTrue(PddAuthRecoveryPolicy.failureMessage(PddFailureReason.COMPAT_BUNDLE, entry).contains("阶段：官方身份码页"))
         assertTrue(PddAuthRecoveryPolicy.failureMessage(PddFailureReason.QR_SAVE, null).contains("阶段：登录二维码"))
+        assertTrue(PddAuthRecoveryPolicy.failureMessage(PddFailureReason.ADAPT_FAILED, entry).contains("条码适配失败"))
+        assertTrue(PddAuthRecoveryPolicy.failureMessage(PddFailureReason.ADAPT_FAILED, entry).contains("全屏查看官方页面"))
         for (reason in PddFailureReason.entries) {
             val message = PddAuthRecoveryPolicy.failureMessage(reason, secretUrl)
             assertFalse(message.contains("secret123"))

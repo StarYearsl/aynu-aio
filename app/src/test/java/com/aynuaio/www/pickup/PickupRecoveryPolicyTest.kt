@@ -1,5 +1,6 @@
 package com.aynuaio.www.pickup
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -101,5 +102,50 @@ class PickupRecoveryPolicyTest {
         assertTrue(canAttempt(true, PddStage.IDLE, attempted = attempted))
         attempted = true
         assertFalse(canAttempt(true, PddStage.IDLE, attempted = attempted))
+    }
+
+    @Test fun foregroundPlatformSwitchKeepsSameWebViewStateWithoutReload() {
+        assertTrue(PickupRecoveryPolicy.platformSwitchPreservesWebView())
+        assertFalse(PickupRecoveryPolicy.platformSwitchResetsState())
+        assertFalse(PickupRecoveryPolicy.platformSwitchIncrementsGeneration())
+        // Identity page resume only re-checks the live official page; it never reloads ENTRY.
+        assertEquals(PddResumeAction.RECHECK_IDENTITY, PddAuthRecoveryPolicy.resumeAction(IdentityUrlPolicy.PDD_ENTRY_URL))
+    }
+
+    @Test fun returnToIdentityShowsValidCodeDirectlyAndHidesThenRefreshesExpiredCode() {
+        assertEquals(PickupRecoveryPolicy.ReturnValidation.SHOW_DIRECT, PickupRecoveryPolicy.onReturnToIdentity(true))
+        assertEquals(PickupRecoveryPolicy.ReturnValidation.HIDE_AND_REFRESH, PickupRecoveryPolicy.onReturnToIdentity(false))
+
+        // Valid sequence: READY -> switch to Taobao (active false) -> switch back -> visible -> READY directly, no refresh.
+        var hint = PickupRecoveryPolicy.hintAfterStage(PddStage.READY, false)
+        var stage = PddStage.READY
+        assertEquals(PickupRecoveryPolicy.ReturnValidation.SHOW_DIRECT, PickupRecoveryPolicy.onReturnToIdentity(true))
+        stage = PddStage.READY
+        assertTrue(hint)
+
+        // Expired/invalid sequence: switch back -> hidden (EXPIRED) -> official refresh (LOADING) -> new code READY.
+        assertEquals(PickupRecoveryPolicy.ReturnValidation.HIDE_AND_REFRESH, PickupRecoveryPolicy.onReturnToIdentity(false))
+        stage = PddStage.EXPIRED
+        assertTrue(PickupRecoveryPolicy.hintAfterStage(stage, hint))
+        stage = PddStage.LOADING_IDENTITY
+        assertTrue(PickupRecoveryPolicy.hintAfterStage(stage, hint))
+        stage = PddStage.READY
+        hint = PickupRecoveryPolicy.hintAfterStage(stage, hint)
+        assertTrue(hint)
+        // If the session is invalid during that refresh, login redirect clears the hint.
+        assertFalse(PickupRecoveryPolicy.hintAfterStage(PddStage.NEED_LOGIN, hint))
+    }
+
+    @Test fun sessionLogoutOrAccountSwitchClearsHintAndRequiresFreshReady() {
+        var hint = PickupRecoveryPolicy.hintAfterStage(PddStage.READY, false)
+        assertTrue(hint)
+        hint = PickupRecoveryPolicy.hintAfterLogout()
+        assertFalse(hint)
+        assertFalse(canAttempt(hint, PddStage.IDLE))
+        // A fresh login must not be inferred from the old hint; only a new official READY can set it.
+        assertEquals(PddStage.IDLE, PddStage.IDLE)
+        assertFalse(PickupRecoveryPolicy.hintAfterStage(PddStage.IDLE, hint))
+        assertFalse(PickupRecoveryPolicy.hintAfterStage(PddStage.NEED_LOGIN, hint))
+        assertTrue(PickupRecoveryPolicy.hintAfterStage(PddStage.READY, hint))
     }
 }

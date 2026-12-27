@@ -117,10 +117,9 @@ class PickupIdentityController(
         if (selectedPlatform == PickupPlatform.PDD) qrTempStore.delete()
         selectedPlatform = platform
         PrefsHelper.pickupPlatform = platform.key
+        // Foreground platform switch keeps the live PDD WebView and its state; only the
+        // full-screen overlay is collapsed. Returning to PDD validates the official code.
         pddFullscreen = PddPresentationPolicy.onPlatformLeft()
-        if (platform == PickupPlatform.PDD) {
-            pdd = PddUiState(stage = PddStage.IDLE, message = null, generation = pddGeneration)
-        }
     }
 
     fun consumeToast(): String? {

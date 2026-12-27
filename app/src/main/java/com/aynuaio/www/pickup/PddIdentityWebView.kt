@@ -31,6 +31,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
+import org.json.JSONObject
 
 /**
  * Pinduoduo official-page WebView, adapted from HandyCode v0.8.8 PddPage.
@@ -47,6 +48,7 @@ class PddIdentityWebView(
         fun onStage(generation: Long, stage: PddStage, message: String?)
         fun onQrPayload(generation: Long, base64Png: String)
         fun onRequestFullscreen(generation: Long)
+        fun onCompactMetrics(generation: Long, isolated: Boolean, heightDp: Int)
         fun onExternalAppLink(generation: Long, link: String)
         fun onNotice(message: String)
         fun onWebGone(generation: Long)
@@ -67,13 +69,27 @@ class PddIdentityWebView(
     private var authSettledHandled = false
     private var pendingAuthNavigate = false
     private var compactCardMode = false
+    private var compactRetryAttempts = 0
     private var hiddenForRecovery = false
     private var autoOpenQrPending = false
     private var qrOpenAttempts = 0
+    private var awaitingValidation = false
     private val handler = Handler(Looper.getMainLooper())
     private val autoOpenQrRunnable = object : Runnable {
         override fun run() {
             tryOpenLoginQr()
+        }
+    }
+    private val compactRetryRunnable = object : Runnable {
+        override fun run() {
+            if (!destroyed && compactCardMode) evaluateCompactCardMode()
+        }
+    }
+    private val validateRunnable = object : Runnable {
+        override fun run() {
+            if (destroyed || !active || !isPddIdentityUrl(url) || !awaitingValidation) return
+            startVisibilityWatch()
+            validateOfficialCurrentCode()
         }
     }
     private val cachedAssets = ConcurrentHashMap<String, ByteArray>()
@@ -95,6 +111,7 @@ class PddIdentityWebView(
         override fun run() {
             if (destroyed || !active || !isPddIdentityUrl(url)) return
             checkCodeVisible()
+            if (compactCardMode) evaluateCompactCardMode()
             handler.postDelayed(this, PickupIdentityPolicy.PDD_VISIBILITY_POLL_MS)
         }
     }
@@ -119,7 +136,8 @@ class PddIdentityWebView(
                 readAsset(assets, "pickup/pdd-same-origin.js") + "\n" +
                 readAsset(assets, "pickup/pdd-section-refresh.js") + "\n" +
                 readAsset(assets, "pickup/pickup-motion.js") + "\n" +
-                readAsset(assets, "pickup/pdd-layout.js")
+                readAsset(assets, "pickup/pdd-layout.js") + "\n" +
+                readAsset(assets, "pickup/pdd-card-isolation.js")
         } catch (_: Exception) {
             listener.onStage(generation, PddStage.DEGRADED, "无法读取网页兼容资源，请重新安装")
             ""
@@ -143,19 +161,7 @@ class PddIdentityWebView(
             "st.textContent='" +
             // Focus only on identity code: never show parcels/logout/account management chrome.
             "#hc-pdd-shell .hc-pdd-card:nth-of-type(2){display:none!important}" +
-            "#hc-logout{display:none!important}.hc-pdd-add-package,.hc-pdd-phone-manage{display:none!important}" +
-            // Compact card adaptation: only the official barcode visible area, no duplicate
-            // webpage heading/menu/buttons/phone/tips. Applied only while the same WebView
-            // is shown inside the shared card; fullscreen removes it to show the official page.
-            "html.aynu-card-adapted,html.aynu-card-adapted body{background:#ffffff!important;margin:0!important;padding:0!important;min-height:0!important;height:auto!important;overflow:hidden!important}" +
-            "html.aynu-card-adapted #hc-pdd-shell{padding:0!important;margin:0!important;background:transparent!important}" +
-            "html.aynu-card-adapted #hc-pdd-shell .hc-pdd-card{border:none!important;border-radius:0!important;background:transparent!important;margin:0!important;box-shadow:none!important}" +
-            "html.aynu-card-adapted #hc-pdd-shell .hc-pdd-card>.hc-pdd-heading{display:none!important}" +
-            "html.aynu-card-adapted #hc-pdd-shell .hc-pdd-phone," +
-            "html.aynu-card-adapted #hc-pdd-shell .hc-pdd-tips{display:none!important}" +
-            "html.aynu-card-adapted #hc-pdd-shell #hc-pdd-identity{height:116px!important;min-height:0!important;padding:0!important;background:transparent!important}" +
-            "html.aynu-card-adapted #hc-pdd-shell .hc-pdd-code{padding:0!important;gap:0!important}" +
-            "html.aynu-card-adapted #hc-pdd-shell .hc-pdd-barcode,html.aynu-card-adapted #hc-pdd-shell .hc-pdd-qr{border-radius:0!important}';" +
+            "#hc-logout{display:none!important}.hc-pdd-add-package,.hc-pdd-phone-manage{display:none!important}';" +
             "(document.head||document.documentElement).appendChild(st);}catch(e){}})();"
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -225,6 +231,7 @@ class PddIdentityWebView(
                 pageCommitted = false
                 layoutSourceMode = false
                 cancelAuthNavigate()
+                cancelValidation()
                 authSettledHandled = false
                 if (url == "about:blank") return
                 if (!IdentityUrlPolicy.isPddHost(url)) {
@@ -262,7 +269,7 @@ class PddIdentityWebView(
                 } else if (IdentityUrlPolicy.isPddVerificationUrl(url)) {
                     injectAuthObserver()
                 } else if (IdentityUrlPolicy.isPddIdentityUrl(url)) {
-                    applyCompactCardMode()
+                    if (compactCardMode) evaluateCompactCardMode()
                 }
             }
 
@@ -286,7 +293,7 @@ class PddIdentityWebView(
                     // No ticket/anti-content request is synthesized or replayed.
                     injectAuthObserver()
                 } else if (IdentityUrlPolicy.isPddIdentityUrl(url)) {
-                    applyCompactCardMode()
+                    if (compactCardMode) evaluateCompactCardMode()
                     startVisibilityWatch()
                 }
             }
@@ -471,20 +478,52 @@ class PddIdentityWebView(
         hiddenForRecovery = hidden
     }
 
-    /** Toggle the card-only compact barcode viewport inside the official page. */
+    /**
+     * Toggle card isolation of the official barcode element and report its live measured
+     * height. Never crops a fixed height: the JS hides every non-barcode node/text and
+     * returns the actual document height; failures degrade to full-screen official page.
+     */
     fun setCompactCardMode(enabled: Boolean) {
         if (compactCardMode == enabled) return
         compactCardMode = enabled
-        applyCompactCardMode()
+        compactRetryAttempts = 0
+        handler.removeCallbacks(compactRetryRunnable)
+        evaluateCompactCardMode()
     }
 
-    private fun applyCompactCardMode() {
+    private fun evaluateCompactCardMode() {
         if (destroyed || !isPddIdentityUrl(url)) return
-        val flag = if (compactCardMode) "true" else "false"
-        evaluateJavascript(
-            "(function(){try{document.documentElement.classList.toggle('aynu-card-adapted',$flag);}catch(e){}})()",
-            null
-        )
+        val on = compactCardMode
+        val js = "(function(){try{return (window.AynuPddCard&&window.AynuPddCard.apply)?window.AynuPddCard.apply($on):{ok:false,height:0,loading:false};}catch(e){return {ok:false,height:0,loading:false};}})()"
+        evaluateJavascript(js) { raw ->
+            if (destroyed) return@evaluateJavascript
+            val parsed = runCatching { JSONObject(raw ?: "") }.getOrNull()
+            val ok = parsed?.optBoolean("ok", false) == true
+            val height = parsed?.optInt("height", 0) ?: 0
+            val loading = parsed?.optBoolean("loading", false) == true
+            if (!on || !compactCardMode) {
+                listener.onCompactMetrics(generation, false, 0)
+                return@evaluateJavascript
+            }
+            if (ok && height in 60..360) {
+                compactRetryAttempts = 0
+                listener.onCompactMetrics(generation, true, height)
+            } else {
+                listener.onCompactMetrics(generation, false, 0)
+                if (compactRetryAttempts < 10) {
+                    compactRetryAttempts++
+                    handler.removeCallbacks(compactRetryRunnable)
+                    handler.postDelayed(compactRetryRunnable, 300L)
+                } else {
+                    handler.removeCallbacks(compactRetryRunnable)
+                    listener.onStage(
+                        generation,
+                        PddStage.DEGRADED,
+                        PddAuthRecoveryPolicy.failureMessage(PddFailureReason.ADAPT_FAILED, url)
+                    )
+                }
+            }
+        }
     }
 
     /** Open the official login page's own QR popup after the user taps our shared 扫码登录 button. */
@@ -523,6 +562,11 @@ class PddIdentityWebView(
     private fun cancelAuthNavigate() {
         handler.removeCallbacks(authNavigateRunnable)
         pendingAuthNavigate = false
+    }
+
+    private fun cancelValidation() {
+        handler.removeCallbacks(validateRunnable)
+        awaitingValidation = false
     }
 
     /** Official ticket succeeded on the current login/verification page: enter the identity entry once. */
@@ -578,19 +622,12 @@ class PddIdentityWebView(
         when {
             IdentityUrlPolicy.isPddLoginUrl(current) -> {
                 evaluateJavascript("window.AynuPddQrLogin&&window.AynuPddQrLogin.onResume()", null)
+                if (autoOpenQrPending) tryOpenLoginQr()
             }
-            IdentityUrlPolicy.isPddIdentityUrl(current) -> {
-                lastCodeVisible = false
-                listener.onStage(generation, PddStage.LOADING_IDENTITY, "正在刷新官方身份码…")
-                evaluateJavascript(
-                    "(function(){var b=document.querySelector('[data-hc-pdd-refresh=\"identity\"]');if(b){b.click();return true;}if(window.HandyPddRefresh&&HandyPddRefresh.has('identity')){HandyPddRefresh.run('identity');return true;}return false;})()"
-                ) { result ->
-                    if (!destroyed && result != "true") reloadEntry()
-                }
-            }
-            IdentityUrlPolicy.isPddVerificationUrl(current) -> {
-                reloadEntry()
-            }
+            // Reload the official entry once instead of reading/forwarding any code value.
+            // A valid session lets the official page issue its current code; an invalid
+            // session redirects to login (clearing the previously-ready hint); a failed
+            // load shows the retryable redacted error stage.
             else -> reloadEntry()
         }
     }
@@ -607,6 +644,9 @@ class PddIdentityWebView(
     private fun stopWatches() {
         handler.removeCallbacks(visibilityWatch)
         handler.removeCallbacks(identityTimeout)
+        cancelValidation()
+        handler.removeCallbacks(compactRetryRunnable)
+        compactRetryAttempts = 0
     }
 
     private fun checkCodeVisible() {
@@ -616,6 +656,39 @@ class PddIdentityWebView(
             if (destroyed || !isPddIdentityUrl(url)) return@evaluateJavascript
             val visible = raw == "true"
             handleCodeVisibility(visible)
+        }
+    }
+
+    /**
+     * On foreground/platform return to the live identity page: first validate the official
+     * current barcode. Valid -> show directly; expired/invalid -> hide and refresh once.
+     */
+    private fun validateOfficialCurrentCode() {
+        if (destroyed || !isPddIdentityUrl(url)) return
+        val strict = if (hiddenForRecovery) "false" else "true"
+        evaluateJavascript("(function(){try{return (" + VISIBILITY_SCRIPT + ")(" + strict + ");}catch(e){return false;}})()") { raw ->
+            if (destroyed || !active || !isPddIdentityUrl(url) || !awaitingValidation) return@evaluateJavascript
+            awaitingValidation = false
+            val visible = raw == "true"
+            when (PickupRecoveryPolicy.onReturnToIdentity(visible)) {
+                PickupRecoveryPolicy.ReturnValidation.SHOW_DIRECT -> {
+                    handler.removeCallbacks(identityTimeout)
+                    autoOpenQrPending = false
+                    handler.removeCallbacks(autoOpenQrRunnable)
+                    signedIn = true
+                    lastCodeVisible = true
+                    listener.onStage(generation, PddStage.READY, null)
+                }
+                PickupRecoveryPolicy.ReturnValidation.HIDE_AND_REFRESH -> {
+                    lastCodeVisible = false
+                    signedIn = true
+                    // Restore the official DOM before refreshing so official controls work normally.
+                    setCompactCardMode(false)
+                    listener.onStage(generation, PddStage.EXPIRED, "身份码已失效，请刷新")
+                    // Hide the stale code first, then let the official page refresh itself once.
+                    refreshFromNative()
+                }
+            }
         }
     }
 
@@ -657,12 +730,15 @@ class PddIdentityWebView(
                 if (isPddLoginUrl(url)) {
                     injectLoginScript()
                     evaluateJavascript("window.AynuPddQrLogin&&window.AynuPddQrLogin.onResume()", null)
+                    if (autoOpenQrPending) tryOpenLoginQr()
                 }
                 injectAuthObserver()
             }
             PddResumeAction.RECHECK_IDENTITY -> {
-                startVisibilityWatch()
-                checkCodeVisible()
+                // Validate after the re-shown WebView has its real size again.
+                awaitingValidation = true
+                handler.removeCallbacks(validateRunnable)
+                handler.postDelayed(validateRunnable, 160L)
             }
             PddResumeAction.LOAD_ENTRY -> reloadEntry()
         }
@@ -671,6 +747,7 @@ class PddIdentityWebView(
     fun onBackgroundPaused() {
         active = false
         stopWatches()
+        handler.removeCallbacks(autoOpenQrRunnable)
         evaluateJavascript("window.HandyPddLayout&&window.HandyPddLayout.setActive(false)", null)
         onPause()
         CookieManager.getInstance().flush()
